@@ -473,7 +473,11 @@ function applyFormLeaf(petId, leaf) {
   const data = leaf && leaf.data;
   if (!data || typeof data !== 'object') return;
   for (const s of sprites) {
-    if (s.pet.id === petId) s.setForm(data.anim);
+    if (s.pet.id === petId) {
+      s.setForm(data.anim);
+      // 配色主题跟形态走：变身（男孩）= boy 配色，变回 = 默认配色（sprite/radial.js 的 PetI18n）
+      PetI18n.setTheme(data.anim ? 'boy' : 'default');
+    }
   }
 }
 

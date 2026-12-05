@@ -56,6 +56,7 @@ export function apply(ctx: any): void {
     configPaths,
     thumbUserRoot,
     memeDirsFor,
+    setBoyFormProbe,
     standaloneAiPolicy,
     standaloneAiBalance,
     state,
@@ -130,6 +131,8 @@ export function apply(ctx: any): void {
     },
   });
   const { lastWhisperAt, publishWhisper, publishSleepTalk, chatWithPet, getActivePetId, setActivePetId } = chatMemory;
+  // 变身（男孩）形态下表情包改取 memes-boy/（见 plugin/setup.ts 的 memeDirsFor）
+  setBoyFormProbe((petId) => chatMemory.petFormOf(petId) !== undefined);
 
   const balancePoll = createBalancePoll({ ctx, configPaths, getActivePetId, log, state, standaloneAiBalance });
   const { effectivePetList, balancePeriodSec, whisperPeriodSec, refreshBalance, resolveActivePetId, petDisplayName } =

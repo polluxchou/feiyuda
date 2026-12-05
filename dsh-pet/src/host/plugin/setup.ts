@@ -64,6 +64,8 @@ export interface HostSetup {
   readonly memesUserRoot: string;
   /** 表情包目录链 */
   readonly memeDirsFor: (assetRoot: string) => string[];
+  /** 登记「这只宠物现在是不是男孩形态」的探针：男孩形态下表情包优先取 `memes-boy/`。宿主装配完 chatMemory 后调用一次。 */
+  readonly setBoyFormProbe: (probe: (petId: string) => boolean) => void;
   /** 软取宿主可选服务 */
   readonly optionalService: (name: string) => unknown;
   /** 独立模式的碎碎念授权策略 */
@@ -190,10 +192,19 @@ export function createHostSetup(ctx: HostSetupContext): HostSetup {
    * 否则池里能选的名字路由取不到，气泡配图会图裂。
    * 素材根来自 URL 段，必须先过 resolveAsset，避免 Windows 上 %5C 解出的反斜杠逃出用户根。
    */
+  // 男孩形态专用表情包：`$DSH_HOME/dsh-pet/memes-boy/<名称>.png`，文件名与 assets/memes 一一对应。
+  // 只在宠物处于变身（男孩）形态时排在最前；缺哪张就按原链回落，变回原形立刻恢复原来的图。
+  const memesBoyRoot = join(userRoot, 'memes-boy');
+  let isBoyForm: (petId: string) => boolean = () => false;
+  const setBoyFormProbe = (probe: (petId: string) => boolean): void => {
+    isBoyForm = probe;
+  };
   const memeDirsFor = (assetRoot: string): string[] => {
     const own = resolveAsset(petConfigDir, assetRoot + '-memes');
     if (own !== undefined && existsSync(own)) return [own];
-    return [memesUserRoot, PACKAGE_MEMES_DIR];
+    // 形态按宠物 id 记录；内置 main 条目的素材根与宠物 id 相同，所以这里直接用素材根查
+    const boy = isBoyForm(assetRoot) && existsSync(memesBoyRoot) ? [memesBoyRoot] : [];
+    return [...boy, memesUserRoot, PACKAGE_MEMES_DIR];
   };
 
   // 轮询状态（/state）：前端 1s 轮询的唯一数据源（余额 / 工作状态 / 通知 / 宠物说话）。
@@ -264,6 +275,7 @@ export function createHostSetup(ctx: HostSetupContext): HostSetup {
     thumbUserRoot,
     memesUserRoot,
     memeDirsFor,
+    setBoyFormProbe,
     optionalService,
     standaloneAiPolicy,
     standaloneAiBalance,
