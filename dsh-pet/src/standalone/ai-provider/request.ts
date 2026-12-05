@@ -15,7 +15,10 @@ import { MAX_INPUT_CHARS, inputSchema, textBlock } from './limits.ts';
  * @returns 规范化请求与可选的取消信号。
  * @throws 输入越界、角色顺序不合法或模型不匹配时抛出。
  */
-export function parseRequest(options: unknown, model: string): { request: AiRequest; signal?: AbortSignal } {
+export function parseRequest(
+  options: unknown,
+  model: string,
+): { request: AiRequest; signal?: AbortSignal; petTools: boolean } {
   const parsed = inputSchema.safeParse(options);
   if (!parsed.success || parsed.data.model !== model)
     throw new Error('Invalid standalone AI model selection or input.');
@@ -48,7 +51,7 @@ export function parseRequest(options: unknown, model: string): { request: AiRequ
   ) {
     throw new Error('Standalone AI input is empty or exceeds limits.');
   }
-  return { request: { system, messages }, signal: data.signal };
+  return { request: { system, messages }, signal: data.signal, petTools: data.petTools === true };
 }
 
 /** 让等待中的读取也能响应取消。 */

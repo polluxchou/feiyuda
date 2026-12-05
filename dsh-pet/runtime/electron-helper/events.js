@@ -195,6 +195,33 @@ PetSprite.prototype.popWhisper = function popWhisper() {
 // 由字段名区分、不靠嗅探。anim === false 时整段跳过动画联动（不查池、不换源、不 stopMove），
 // 于是缺 events.whisper 时只弹气泡也走得通。duration === 0 表示这一条不显示，且不动当前气泡
 // （要收起请用 POST /bubble/clear，两件事不重叠）。
+/** 气泡里的地址图（直播间截图）自己的展示时长：不操作就只收图、文字照原计划。 */
+const SHOT_DURATION_MS = 10 * 1000;
+
+/**
+ * 地址图计时：显示满 SHOT_DURATION_MS 就把图收掉（文字气泡照收起计划走）。
+ * 到点时鼠标正停在气泡上（在看 / 准备点）就等移开再收。换了新图或气泡已收，旧计时作废。
+ */
+PetSprite.prototype.armShotTimer = function armShotTimer() {
+  if (this.shotTimer) window.clearTimeout(this.shotTimer);
+  this.shotTimer = null;
+  const url = this.whisperUrl;
+  if (!url) return;
+  const dropShot = () => {
+    if (this.whisperUrl !== url) return;
+    if (this.bubble && this.bubble.matches(':hover')) {
+      this.bubble.addEventListener('mouseleave', dropShot, { once: true });
+      return;
+    }
+    this.whisperUrl = '';
+    this.renderBubble();
+  };
+  this.shotTimer = window.setTimeout(() => {
+    this.shotTimer = null;
+    dropShot();
+  }, SHOT_DURATION_MS);
+};
+
 PetSprite.prototype.showWhisper = function showWhisper(text, image, url, duration, anim) {
   let name = null;
   if (anim !== false) {
@@ -230,6 +257,7 @@ PetSprite.prototype.showWhisper = function showWhisper(text, image, url, duratio
   this.whisperText = text;
   this.whisperImage = typeof image === 'string' ? image : '';
   this.whisperUrl = typeof url === 'string' ? url : '';
+  this.armShotTimer();
   // 收起时机交给收起计划：这句要念时，随后的语音开始事件会把它挂起（见 applyWhisperHold）。
   this.applyWhisperHold({ durationMs: duration ?? BUBBLE_DURATION_MS, kind: 'show' });
 };
@@ -440,6 +468,15 @@ function applyLockLeaf(petId, leaf) {
   }
 }
 
+/** 变身形态叶子 → 对应宠物换素材：`{ anim: 名字 }` 变身、`{ anim: null }` 变回（宿主见 src/host/pet-form）。 */
+function applyFormLeaf(petId, leaf) {
+  const data = leaf && leaf.data;
+  if (!data || typeof data !== 'object') return;
+  for (const s of sprites) {
+    if (s.pet.id === petId) s.setForm(data.anim);
+  }
+}
+
 /** 睡觉叶子 → 对应宠物进睡/醒来。它同样是状态而不是指令：三段名由宿主挑定，sprite 只照播并
  *  自己推进「开始（一次）→ 循环（无限）→ 起来（一次）」——视频播完只有渲染端知道。 */
 function applySleepLeaf(petId, leaf) {
@@ -489,6 +526,8 @@ async function pollStateOnce() {
       // 否则渲染端显示醒着，而宿主因「已在睡」不回写叶子，只能等宿主重启才恢复。
       for (const [petId, entry] of Object.entries((s && s.pets) || {})) {
         if (entry && entry.sleep && entry.sleep.data !== null) applySleepLeaf(petId, entry.sleep);
+        // 变身形态同样是状态：helper 重启后要立刻按宿主记着的形态播
+        if (entry && entry.form && entry.form.data !== null) applyFormLeaf(petId, entry.form);
       }
       return true;
     }
@@ -513,6 +552,9 @@ async function pollStateOnce() {
       } else if (change.path.startsWith('pets.') && change.path.endsWith('.lock')) {
         // 占用锁：同上切片，绝不 split('.')。它是状态而不是指令（见 applyLockLeaf）
         applyLockLeaf(change.path.slice('pets.'.length, -'.lock'.length), change.leaf);
+      } else if (change.path.startsWith('pets.') && change.path.endsWith('.form')) {
+        // 变身形态：同上切片。状态而不是指令（见 applyFormLeaf）
+        applyFormLeaf(change.path.slice('pets.'.length, -'.form'.length), change.leaf);
       } else if (change.path.startsWith('pets.') && change.path.endsWith('.sleep')) {
         // 睡觉：同上切片。它是状态而不是指令（见 applySleepLeaf）
         applySleepLeaf(change.path.slice('pets.'.length, -'.sleep'.length), change.leaf);

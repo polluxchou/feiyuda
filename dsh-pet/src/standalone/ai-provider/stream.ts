@@ -6,10 +6,19 @@
  * 必须始终成立：同一时刻只有一个在途请求；返回或抛错前一定释放控制器并关闭传输。
  * @module dsh-pet/src/standalone/ai-provider/stream
  */
-import { isAuthenticationFailure, isRateLimitFailure, sdkTextStream, type AiTransportEvent } from '../ai-transport.ts';
+import {
+  isAuthenticationFailure,
+  isRateLimitFailure,
+  sdkTextStream,
+  sdkToolChat,
+  type AiTransportEvent,
+} from '../ai-transport.ts';
 import { MAX_EVENTS, MAX_OUTPUT_CHARS } from './limits.ts';
 import { abortable, parseRequest } from './request.ts';
 import type { AiRuntime } from './types.ts';
+
+/** 带工具的生成至少给多久（ms）：模型 → 后台问答（后台再调一次模型）→ 模型。 */
+const TOOL_TIMEOUT_MS = 55_000;
 
 /** 本层自己写的固定文案：只有这些能原样透出给调用方。 */
 const OWN_MESSAGES: readonly string[] = [
@@ -49,15 +58,27 @@ export function createTextStream(
   return async function* stream(options) {
     if (!runtime.ready()) throw new Error('Standalone AI is not ready. Configure and enable the model first.');
     const settings = runtime.store.current();
-    const { request, signal: callerSignal } = parseRequest(options, settings.model);
+    const { request, signal: callerSignal, petTools } = parseRequest(options, settings.model);
+    // 工具只给对话用，且只走 OpenAI 兼容协议；没有可用工具时与原来完全一致
+    const tools = petTools && settings.protocol === 'openai-compatible' ? runtime.tools() : [];
     if (callerSignal?.aborted) throw new Error('Standalone AI request cancelled.');
     if (runtime.active) throw new Error('Standalone AI is busy. Please wait.');
     const controller = new AbortController();
     runtime.active = controller;
     const abort = () => controller.abort();
     callerSignal?.addEventListener('abort', abort, { once: true });
-    const timer = setTimeout(abort, settings.timeoutMs);
-    const iterator = sdkTextStream(settings, request, controller.signal, runtime.fetcher)[Symbol.asyncIterator]();
+    // 带工具时要多等一次后台问答（后台自己还要调一次模型），超时放宽到至少 55 秒
+    const timer = setTimeout(
+      abort,
+      tools.length > 0 ? Math.max(settings.timeoutMs, TOOL_TIMEOUT_MS) : settings.timeoutMs,
+    );
+    const source =
+      tools.length > 0
+        ? sdkToolChat(settings, request, tools, controller.signal, runtime.fetcher, (name) =>
+            runtime.logger.info(`Standalone AI tool call: ${name}`),
+          )
+        : sdkTextStream(settings, request, controller.signal, runtime.fetcher);
+    const iterator = source[Symbol.asyncIterator]();
     let emitted = 0;
     let events = 0;
     try {

@@ -16,6 +16,8 @@ export const HEAR_SAMPLE_RATE = 16000;
  * 真正能用多久由识别实现决定，这里只是别让一次误按把内存吃光。
  */
 export const MAX_RECORD_MS = 200_000;
+import { createEndpointer, rmsOf, type EndpointState } from './hear-endpoint.ts';
+
 /** 判静音的峰值阈值（0..1）：低于它视为没听到声音，不白送一次识别。 */
 export const SILENCE_PEAK = 0.002;
 /**
@@ -57,6 +59,8 @@ export interface HearRecorder {
   stop(): Promise<RecordedClip | null>;
   /** 丢弃录音并释放麦克风；可重复调用。 */
   cancel(): void;
+  /** 说完判定的当前状态（免按住模式据此自动收尾）。 */
+  endpoint(): EndpointState;
 }
 
 /** 浏览器能不能录音；非安全上下文（http 且非 localhost）下 `mediaDevices` 根本不存在。 */
@@ -203,6 +207,7 @@ export async function startRecording(): Promise<HearRecorder> {
   const maxSamples = Math.floor((MAX_RECORD_MS / 1000) * HEAR_SAMPLE_RATE);
   let frames = 0;
   let closed = false;
+  const endpointer = createEndpointer();
 
   processor.onaudioprocess = (event) => {
     if (frames >= maxSamples) return;
@@ -212,6 +217,7 @@ export async function startRecording(): Promise<HearRecorder> {
     // 必须复制：inputBuffer 的底层数组每帧复用，直接存引用会得到一堆相同的数据
     chunks.push(new Float32Array(take));
     frames += take.length;
+    endpointer.push(rmsOf(take), (take.length / HEAR_SAMPLE_RATE) * 1000);
   };
   source.connect(processor);
   processor.connect(ctx.destination);
@@ -249,5 +255,6 @@ export async function startRecording(): Promise<HearRecorder> {
       return { wave: encodeWave(pcm), peak: peakOf(pcm) };
     },
     cancel: teardown,
+    endpoint: () => endpointer.state(),
   };
 }

@@ -36,7 +36,10 @@ Object.assign(PetSprite.prototype, {
     if (!el) return;
     // 素材地址两条路：url 形态直接用第三方给的完整地址（宿主已把 scheme 卡在 http/https，
     // 不经 bridge、也不拼 BASE）；name 形态按「素材根 + 名字」拼。
-    el.src = url || this.assetBase + encodeURIComponent(next) + (S.ANIMATION_EXT || '.webm');
+    // 变身中：一律换成形态素材（this.anim 仍记原名，随机链 / 收尾 / 事件判断照旧）。
+    el.src = this.formAnim
+      ? this.assetBase + encodeURIComponent(this.formAnim) + (S.ANIMATION_EXT || '.webm')
+      : url || this.assetBase + encodeURIComponent(next) + (S.ANIMATION_EXT || '.webm');
     el.loop = !nextOnce;
     el.muted = true;
     el.autoplay = true;
@@ -109,6 +112,21 @@ Object.assign(PetSprite.prototype, {
    * 循环段本不该有 ended；出现说明素材被截断或解码提前结束，画面已停在末帧。
    * 不换源：换源会重建整条播放链，代价更大，还可能在同一处再次截断。
    */
+  /**
+   * 切换变身形态（宿主 form 叶子）：anim = 素材名 → 之后每段都播它；null → 变回原形。
+   * 形态真的变了就把当前这段立刻换源重播，不必等它播完才看到变化。
+   */
+  setForm(anim) {
+    const next = typeof anim === 'string' && anim !== '' ? anim : null;
+    if (next === this.formAnim) return;
+    this.formAnim = next;
+    if (next && (this.moveRef !== null || this.pendingMove)) this.stopMove();
+    if (this.anim) {
+      this.pending = null;
+      this.switchTo(this.anim, !this.once, this.playback || undefined);
+    }
+  },
+
   restartLoop(el) {
     el.currentTime = 0;
     void el.play().catch(() => {});
@@ -408,6 +426,8 @@ Object.assign(PetSprite.prototype, {
   // preferredName 传入时固定用该动画（菜单点播移动动画），否则与随机链一致随机选。
   tryMove(preferredName, playbackId) {
     if (this.moveRef !== null || this.pendingMove || this.throwRef !== null) return true;
+    // 变身中不漫游：形态素材是原地动作，边播边挪会像在冰面上滑
+    if (this.formAnim) return false;
     const moves = this.animations.moves;
     const actions = moves.actions;
     if (!actions.length) return false;

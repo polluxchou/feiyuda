@@ -53,6 +53,10 @@ contextBridge.exposeInMainWorld('petBridge', {
   openDshSite(url, scheme) {
     ipcRenderer.send('pet:open-site', { url, scheme });
   },
+  // 气泡里的地址图（直播间截图）点开看原图：交给系统默认浏览器，主进程只放行 http(s)。
+  openImage(url) {
+    ipcRenderer.send('pet:open-image', { url });
+  },
   // 只把 DSH 主窗口提到前台：走应用自注册的协议（单实例锁会让它聚焦），被别的窗口挡住也有效。
   // 协议名由渲染端给（成品配置的 main.revealScheme）；主进程按宿主形态门控，只有桌面应用宿主才真发。
   focusDshHost(scheme) {

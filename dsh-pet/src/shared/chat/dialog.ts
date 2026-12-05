@@ -71,7 +71,7 @@ function bindDismiss(root: HTMLElement, isClosed: () => boolean, onDismiss: () =
 }
 
 /** 回车发送：成功后回调、失败把原因写进 err 行，不伪造回复。 */
-function bindSend(binding: SendBinding): void {
+function bindSend(binding: SendBinding): () => void {
   let sending = false;
   const doSend = (): void => {
     if (binding.isClosed() || sending) return;
@@ -112,6 +112,7 @@ function bindSend(binding: SendBinding): void {
     e.preventDefault();
     if (action === 'send') doSend();
   });
+  return doSend;
 }
 
 /**
@@ -134,7 +135,7 @@ export interface ChatDialogOptions {
   x?: number;
   y?: number;
   /** 在随原生窗口或身体命中区移动时读取当前锚点。 */
-  getAnchor?: () => ChatAnchor;
+  getAnchor?: (size: { width: number; height: number }) => ChatAnchor;
   /** 发送成功后调用（弹窗此时已关闭）：回复本身不从这里回传，数据只有 /state 一个出口。 */
   onSent?: () => void;
   onClose?: () => void;
@@ -165,13 +166,19 @@ export function mountChatDialog(opts: ChatDialogOptions): ChatDialogMount {
   const baseUrl = opts.baseUrl ?? ROUTE_PATH + '/chat';
   // `surface` 必填（宿主校验）；这个 URL 只用于 POST 发送——GET 读记忆那条路不需要它
   const withPet = baseUrl + '?pet=' + encodeURIComponent(petId) + '&surface=' + surface;
-  const dom = createChatDom({ capture: opts.capture, hearUrl: opts.hearUrl ?? hearUrlOf(baseUrl) });
+  // 语音直发：识别出的文字一落进输入框就发送，不用再按回车。dom 先于 bindSend 建，故经由引用转一手。
+  let sendNow: () => void = () => {};
+  const dom = createChatDom({
+    capture: opts.capture,
+    hearUrl: opts.hearUrl ?? hearUrlOf(baseUrl),
+    onRecognized: () => sendNow(),
+  });
   const { root, input, err } = dom;
 
   let bounds: ChatClampRect;
   const place = (): void => {
-    const anchor = opts.getAnchor?.() ?? { x, y };
     const { width, height } = root.getBoundingClientRect();
+    const anchor = opts.getAnchor?.({ width, height }) ?? { x, y };
     const pos = chatDialogPosition(bounds, anchor, width, height);
     root.style.left = pos.x + 'px';
     root.style.top = pos.y + 'px';
@@ -204,7 +211,7 @@ export function mountChatDialog(opts: ChatDialogOptions): ChatDialogMount {
     if (onClose) onClose();
   };
   unbindDismiss = bindDismiss(root, () => closed, close);
-  bindSend({
+  sendNow = bindSend({
     input,
     err,
     url: withPet,

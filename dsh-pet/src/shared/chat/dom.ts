@@ -85,7 +85,9 @@ function enableAutoResize(input: HTMLTextAreaElement, root: HTMLElement, updateL
  *   （录不了时按住说话的按钮照样在，点它给一句原因）。
  * @returns 元素引用与行为（清理附件、临时提示、自适应、释放计时器）。
  */
-export function createChatDom(opts: { capture?: () => Promise<EncodedImage>; hearUrl?: string } = {}): ChatDom {
+export function createChatDom(
+  opts: { capture?: () => Promise<EncodedImage>; hearUrl?: string; onRecognized?: () => void } = {},
+): ChatDom {
   const root = document.createElement('div');
   root.className = 'dsh-pet-chat';
 
@@ -237,6 +239,7 @@ export function createChatDom(opts: { capture?: () => Promise<EncodedImage>; hea
     hint: { show: showHint, hide: hideHint, flash },
     resizeInput,
     hearUrl,
+    onRecognized: opts.onRecognized,
   });
 
   resizeInput(); // 以占位符为初始宽度

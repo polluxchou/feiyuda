@@ -151,15 +151,19 @@ export function createVoiceService(options: {
   log?: { info?(message: string): void; warn?(message: string): void };
   /** 请求没带 `voice` 时用的音色；缺省视为没有配置。 */
   configuredVoice?: () => string | undefined;
+  /** 解析前最后改一次音色（变身期间换嗓子，见 ./form-voice）；缺省原样用。 */
+  voiceOverride?: (limitedId: string) => string;
   /** 容许的最长排队时间（ms）；缺省 {@link STALE_WAIT_MS}，测试用它把丢弃分支逼出来。 */
   staleWaitMs?: number;
 }): VoiceService {
-  const { userRoot, log, configuredVoice } = options;
+  const { userRoot, log, configuredVoice, voiceOverride } = options;
   const staleWaitMs = options.staleWaitMs ?? STALE_WAIT_MS;
   /** 已占用的队列名额（含正在跑的那个）。 */
   let queueUsed = 0;
   /** 串行链：上一件事收尾（成功或失败）后才轮到下一件。 */
   let chain: Promise<void> = Promise.resolve();
+  /** 正在合成的句子：落盘目标 → 那一次合成的结果（同一句并发请求共用，不重复合成）。 */
+  const inflight = new Map<string, Promise<SpeakResult>>();
 
   /** 把一次合成排进串行链；无论成败都释放名额。 */
   function enqueue(task: () => Promise<void>): Promise<void> {
@@ -191,7 +195,8 @@ export function createVoiceService(options: {
     if (!parsed.ok) return { ok: false, result: { ok: false, reason: 'bad-request', message: parsed.message } };
     const { text, rate } = parsed.value;
     // 唯一的「默认」来源：调用方显式给的，或者用户配置里那个值。查不到就是查不到，不替他挑。
-    const limitedId = parsed.value.voice ?? configuredVoice?.();
+    const asked = parsed.value.voice ?? configuredVoice?.();
+    const limitedId = asked && voiceOverride ? voiceOverride(asked) : asked;
     if (!limitedId) return { ok: false, result: { ok: false, reason: 'bad-request', message: 'voice is required' } };
     const resolved = resolveVoice(limitedId);
     if (!resolved) {
@@ -266,6 +271,13 @@ export function createVoiceService(options: {
       log?.info?.(`[dsh-pet] voice speak: cache=hit chars=${call.text.length} voice=${call.resolved.limitedId}`);
       return { ok: true, file: cached, contentType: call.contentType };
     }
+    // 同一句正在合成（典型：对话先预热、气泡出来后端上又来要同一句）：等那一份，不再排第二次——
+    // 否则端上要在队里等完预热、再完整合成一遍，声音比字幕晚上一整次合成的时间。
+    const running = inflight.get(call.target);
+    if (running) {
+      log?.info?.(`[dsh-pet] voice speak: cache=inflight chars=${call.text.length} voice=${call.resolved.limitedId}`);
+      return running;
+    }
     if (queueUsed >= MAX_QUEUE) {
       log?.warn?.(
         `[dsh-pet] voice speak: queue full (max ${MAX_QUEUE}) chars=${call.text.length} ` +
@@ -273,7 +285,11 @@ export function createVoiceService(options: {
       );
       return { ok: false, reason: 'voice-busy', message: 'voice queue is full, retry later' };
     }
-    return runSynthesis(call);
+    const run = runSynthesis(call).finally(() => {
+      if (inflight.get(call.target) === run) inflight.delete(call.target);
+    });
+    inflight.set(call.target, run);
+    return run;
   }
 
   return { list: listCatalog, speak };

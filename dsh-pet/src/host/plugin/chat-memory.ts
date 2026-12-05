@@ -5,7 +5,7 @@
  * 依赖由 apply 显式传入（见输入类型），模块内不读全局、不建单例。
  * @module dsh-pet/src/host/plugin/chat-memory
  */
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import {
   CHAT_TIMEOUT_MS,
   generateChat,
@@ -13,7 +13,17 @@ import {
   type ChatGenerateResult,
   type ChatMemoryMessage,
 } from '../chat.ts';
-import { chatActionNames } from '../chat-action.ts';
+import {
+  BOY_FORM_HINT,
+  REVERT_HINT,
+  asksToRevert,
+  chatActionNames,
+  extractFormSwitch,
+  formSwitchInstruction,
+  phraseAction,
+  transformAnimation,
+} from '../chat-action.ts';
+import { createPetForms } from '../pet-form.ts';
 import { currentEnvironment, type EnvironmentFacts } from '../environment.ts';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { composeSystemPrompt, petPersona } from '../persona.ts';
@@ -27,6 +37,16 @@ import { configuredModel } from '../model-selection.ts';
 import { SLEEP_TALK_INSTRUCTION } from '../whisper.ts';
 import { pickVoiceSurface, type VoiceTarget } from '../surface.ts';
 import { createLookupTracker, lookupSourcesFromConfig, resultInstruction, type LookupJob } from '../lookup.ts';
+import { guildLookupSource } from '../lookup-guild.ts';
+import { DEFAULT_LIVE_SHOT_API_BASE } from '../live-shot.ts';
+import { asksToRemember, createMemoryNotes, notesSection } from '../memory-notes.ts';
+import {
+  createPetLanguages,
+  extractLanguageSwitch,
+  inferLanguageSwitch,
+  languageInstruction,
+  whisperLanguageLine,
+} from '../pet-language.ts';
 import type { HostSetup } from './setup.ts';
 import type { HostContext } from './context.ts';
 import {
@@ -117,6 +137,14 @@ export type ChatMemoryInput = {
  */
 const PREWARM_VOICE_DEFAULT_MS = 1200;
 
+/**
+ * 对话回答方式（只进对话与查询播报的 system，碎碎念不带）：答完就停，不要顺口反问。
+ * 主人的要求：只有回答本身缺信息、没法答完整时才追问，而且只问最关键的一个。
+ */
+export const ANSWER_STYLE_LINE =
+  '【回答方式】回答完就停，不要在句尾顺口反问、追问或抛出新问题（例如「你想看哪个？」「还要我查别的吗？」）；' +
+  '只有主人的话缺少必要信息、你没办法答完整时，才问一个最关键的问题。';
+
 /** 读 main 里的一个非负数配置项；缺省 / 非法回 `fallback`。 */
 function mainNumber(cfg: Record<string, Record<string, unknown>>, key: string, fallback: number): number {
   const v = Number(cfg.main?.[key]);
@@ -148,6 +176,31 @@ export function createChatMemory(deps: ChatMemoryInput) {
       if (timer) clearTimeout(timer);
     }
   };
+  // 变身形态（口令切换、落盘保持）：启动时读回并写进 S，渲染端首拉就恢复
+  const petForms = createPetForms({
+    path: join(userRoot, 'pet-form.json'),
+    writePet: (petId, leaf, data) => state.writePet(petId, leaf, data),
+    warn: (m) => log.warn(m),
+  });
+  void petForms.restore();
+  // 对话语言（中文 / 英文）：模型理解主人意思后用标记切换，落盘保持（见 ../pet-language）
+  const petLanguages = createPetLanguages({ path: join(userRoot, 'pet-language.json'), warn: (m) => log.warn(m) });
+  void petLanguages.restore();
+  /** 剥掉回复里的语言标记；带了标记就切换并留痕。返回去掉标记的正文。
+   *  `fromOwner = false`（查询结果主动播报）只剥标记、不切换：那一轮不是主人说的话，
+   *  查询指令本身是中文，模型偶尔用中文播报不代表主人想换语言。 */
+  const applyLanguageSwitch = async (petId: string, text: string, fromOwner = true): Promise<string> => {
+    const switched = extractLanguageSwitch(text);
+    if (!fromOwner) return switched.text;
+    // 标记优先；漏写标记时按回复语种兜底（见 inferLanguageSwitch）
+    const next = switched.language ?? inferLanguageSwitch(switched.text, petLanguages.get(petId));
+    if (next !== undefined && (await petLanguages.set(petId, next))) {
+      log.info(
+        `[dsh-pet] 对话语言切换 pet=${petId} lang=${next}` + (switched.language === undefined ? '（按回复语种判定）' : ''),
+      );
+    }
+    return switched.text;
+  };
   // 命令「当前桌宠」（/pet 选择、/chat 使用）：全局单值不分会话；进程内内存，重启回默认第一只
   let activePetId = '';
 
@@ -161,6 +214,20 @@ export function createChatMemory(deps: ChatMemoryInput) {
 
   // 对话写操作串行队列：read-modify-write 排队执行，防两端同时对话时交错写盘
   let chatQueue: Promise<void> = Promise.resolve();
+
+  /** 长期记忆是否开启：main.longMemoryEnabled，缺省开（写 false 关掉，关掉后不注入也不整理）。 */
+  const longMemoryOn = (cfg: Record<string, Record<string, unknown>>): boolean => cfg.main?.longMemoryEnabled !== false;
+
+  /** 长期记忆笔记（见 ../memory-notes）：滑出原文窗口的轮次由后台调用整理成摘要 + 事实表。
+   *  整理用当前对话的模型（与回复同一条 ctx.llm 链路）、不带历史与配图，失败只记日志。 */
+  const notes = createMemoryNotes({
+    path: join(userRoot, 'memory-notes.json'),
+    log,
+    generate: async (system, userText) => {
+      const result = await generateChat({ ctx, system, history: [], userText });
+      return result.ok ? result.text : undefined;
+    },
+  });
 
   /** 每只宠物的删除代数：对话开始时记下，写回前比对，变了说明生成期间历史被删过。 */
   const deletedEpoch = new Map<string, number>();
@@ -310,7 +377,12 @@ export function createChatMemory(deps: ChatMemoryInput) {
     const manualVoiceOn = cfg.main?.voiceEnabled === true;
     const voiceOff = kind === 'whisper' ? !whisperVoiceOn : !manualVoiceOn;
     const target = voiceOff ? undefined : (voiceTo ?? voiceTargetFor(found.pet));
-    const system = petSystemPrompt(found, { env: await currentEnvironment() });
+    const whisperBase = petSystemPrompt(found, { env: await currentEnvironment() });
+    // 碎碎念只带事实（不带摘要）：让它偶尔能提起主人的事，又不至于每句都在复述对话
+    const whisperNotes = longMemoryOn(cfg) ? notesSection(await notes.read(found.entry, petId), 'whisper') : '';
+    const system = [whisperBase, whisperNotes, whisperLanguageLine(petLanguages.get(petId))]
+      .filter((part) => part !== '')
+      .join('\n');
     // 池只算一次：点名的图与随机抽图共用同一份（含文件存在性判定）。
     const pool = readMemePool(found.conf.memes, memeDirsFor(found.entry));
     // 点名了却没命中 = 配置写错或图已被删：明确失败，不静默换成另一张（点了 A 却看到 B 会以为坏了）。
@@ -360,7 +432,12 @@ export function createChatMemory(deps: ChatMemoryInput) {
     const cfg = readAllConfig(configPaths);
     const found = findPetInstance(cfg, petId);
     if (!found) return false;
-    const system = petSystemPrompt(found, { env: await currentEnvironment() });
+    const system = [
+      petSystemPrompt(found, { env: await currentEnvironment() }),
+      whisperLanguageLine(petLanguages.get(petId)),
+    ]
+      .filter((part) => part !== '')
+      .join('\n');
     const result = await generateWhisper(ctx, {
       system,
       preferred: configuredModel(found.conf, 'whisperModel'),
@@ -408,7 +485,18 @@ export function createChatMemory(deps: ChatMemoryInput) {
         : [];
     // 人设：实例级 whisperPrompt 优先，没写回落所属条目（与碎碎念同一拼装）。
     // 有历史才追加【历史】段：没有历史时那段话在描述不存在的前缀，只会误导模型。
-    const system = petSystemPrompt(found, { historyTimes: list.length > 0, env });
+    const base = petSystemPrompt(found, { historyTimes: list.length > 0, env });
+    // 长期记忆段接在人设之后：更早的对话（已滑出原文窗口）整理成的事实与摘要
+    const longTerm = longMemoryOn(cfg) ? notesSection(await notes.read(found.entry, petId), 'chat') : '';
+    // 语言段放最后：离对话最近，模型最不容易忽略「现在用哪种语言说」
+    // 变身段：配了变身动画才教模型用标记变身 / 变回（口令之外的说法靠它理解）
+    const formLine =
+      transformAnimation(found.conf.animations) === undefined
+        ? ''
+        : formSwitchInstruction(petForms.get(petId) !== undefined);
+    const system = [base, ANSWER_STYLE_LINE, longTerm, formLine, languageInstruction(petLanguages.get(petId))]
+      .filter((part) => part !== '')
+      .join('\n');
     return { cfg, found, pool, actions, list, system };
   };
 
@@ -460,6 +548,28 @@ export function createChatMemory(deps: ChatMemoryInput) {
       await writeMemory(mem);
       return true;
     });
+
+  /** 落盘后请求整理长期记忆（不等待）：攒够滑出窗口的轮数才真的调模型；主人说「记住」就立刻整理。 */
+  const requestNotesUpdate = (
+    cfg: Record<string, Record<string, unknown>>,
+    found: { conf: Record<string, unknown>; pet: Record<string, unknown>; entry: string },
+    petId: string,
+    userText: string,
+  ): void => {
+    if (!longMemoryOn(cfg)) return;
+    notes.scheduleUpdate({
+      entry: found.entry,
+      petId,
+      petName: String(found.pet.name ?? '') || petId,
+      windowRounds: memoryRounds(found.conf),
+      force: asksToRemember(userText),
+      readMessages: () =>
+        withMemoryLock(async () => {
+          const leaf = (await readMemory())[found.entry]?.[petId];
+          return leaf && Array.isArray(leaf.messages) ? leaf.messages : [];
+        }),
+    });
+  };
 
   /**
    * 本轮回复由谁生成：实现声明了 `generate` 就用它，否则用内置。
@@ -514,6 +624,8 @@ export function createChatMemory(deps: ChatMemoryInput) {
     pet: Record<string, unknown>,
     petId: string,
     generated: GeneratedTurn,
+    /** 查询带回的图（直播间截图等 http(s) 地址）：给了就替换掉表情包配图。 */
+    shotUrl?: string,
   ): Promise<void> => {
     // 回复写进 S（与碎碎念同一个叶子：前端本来就是同一条展示链路）。
     // 该由哪一端念按这只宠物的 display 推：对话请求带的是 surface=any，本来就没有具体的一端可用。
@@ -530,7 +642,7 @@ export function createChatMemory(deps: ChatMemoryInput) {
     if (generated.text !== '') {
       state.writePet(petId, 'say', {
         text: generated.text,
-        ...(generated.image ? { image: generated.image } : {}),
+        ...(shotUrl ? { url: shotUrl } : generated.image ? { image: generated.image } : {}),
         // 带动作时显式关掉碎碎念动画：气泡照弹，但不把刚点播的动作顶掉
         ...(generated.action !== undefined ? { anim: false } : {}),
         ...(replyVoiceTo ? { voiceTo: replyVoiceTo } : {}),
@@ -538,9 +650,18 @@ export function createChatMemory(deps: ChatMemoryInput) {
     }
   };
 
-  /** 每轮现读查询源配置（main.lookups），改完配置不必重启。 */
-  const lookupSourcesOf = (cfg: Record<string, Record<string, unknown>>) =>
-    lookupSourcesFromConfig(cfg.main?.lookups, (m) => log.warn(m), lookupFetch);
+  /** 每轮现读查询源：配置里的（main.lookups，改完不必重启）在前，登录了公会后台再挂竞品问答。 */
+  const lookupSourcesOf = (cfg: Record<string, Record<string, unknown>>) => {
+    const sources = lookupSourcesFromConfig(cfg.main?.lookups, (m) => log.warn(m), lookupFetch);
+    // userRoot = $DSH_HOME/dsh-pet，guild.json 也在那里（见 ../standalone/guild/session）
+    const shotBase = typeof cfg.main?.liveShotApiBase === 'string' ? cfg.main.liveShotApiBase.trim() : undefined;
+    const guild = guildLookupSource(dirname(userRoot), lookupFetch, {
+      // 没配就用正式站；配成空串 = 不找截图
+      shotApiBase: shotBase === undefined ? DEFAULT_LIVE_SHOT_API_BASE : shotBase || undefined,
+      log: (level, message) => log[level](message),
+    });
+    return guild ? [...sources, guild] : sources;
+  };
 
   /**
    * 查询结果到了而用户没再开口：主动冒泡告诉他，并把这一轮记进对话记忆（下一轮模型知道自己说过什么）。
@@ -566,7 +687,9 @@ export function createChatMemory(deps: ChatMemoryInput) {
       log.warn(`[dsh-pet] 查询结果播报生成失败 pet=${petId}：${generated.message ?? generated.reason}`);
       return;
     }
-    await writeTurn({
+    // 播报那一轮不是主人说的话：变身 / 语言标记只剥不执行
+    generated.text = await applyLanguageSwitch(petId, extractFormSwitch(generated.text).text, false);
+    const pushed = await writeTurn({
       petId,
       entryKey: found.entry,
       text: `（查询「${job.source.name}」的结果到了）`,
@@ -574,7 +697,8 @@ export function createChatMemory(deps: ChatMemoryInput) {
       ts: Date.now(),
       epochAtStart,
     });
-    await publishReply(cfg, found.pet, petId, generated);
+    if (pushed) requestNotesUpdate(cfg, found, petId, '');
+    await publishReply(cfg, found.pet, petId, generated, job.status === 'done' ? job.image : undefined);
     log.info(`[dsh-pet] 查询结果已主动播报 pet=${petId} source=${job.source.id}`);
   };
 
@@ -606,6 +730,21 @@ export function createChatMemory(deps: ChatMemoryInput) {
     if (context === null) return { ok: false, reason: 'unknown-pet', message: '没有这只桌宠：' + petId };
     const { cfg, found, pool, actions, list, system } = context;
     const provider = memoryProviderOf(found.conf);
+    // 变身口令（如「变成一个吃螃蟹的男孩子」）：命中就必播对应动画，不交给模型挑
+    // 主人的规则：「变」+「女孩子」= 变回大肥鱼；「变」+「男孩子」或提到 Eggy / 蛋仔 = 变男孩子。
+    // 已是男孩子时：变回优先（「别当男孩子了，变回女孩子」两个词都有）；只是叫名字（没有「变」）不重播变身动画。
+    const transformedNow = petForms.get(petId) !== undefined;
+    const reverting = transformedNow && asksToRevert(text);
+    const phrase = reverting ? undefined : phraseAction(text, found.conf.animations);
+    const forced = phrase && !(transformedNow && !/[变變]/.test(text)) ? phrase : undefined;
+    if (forced) log.info(`[dsh-pet] 变身口令命中 pet=${petId} anim=${forced.action}`);
+    // 形态先切（不等回复）：回复生成失败也照样变身 / 变回
+    if (forced) await petForms.set(petId, forced.action);
+    else if (reverting) {
+      await petForms.set(petId, null);
+      log.info(`[dsh-pet] 变回口令命中 pet=${petId}`);
+    }
+    const formHint = forced ? forced.hint : reverting ? REVERT_HINT : petForms.get(petId) ? BOY_FORM_HINT : '';
     // 查询桥接：命中查询源就在后台开查、只短暂等一下；还没回来就让模型先接话追问（见 ../lookup）
     const plan = await lookupTracker(cfg).prepare(petId, text, lookupSourcesOf(cfg));
     if (plan.state !== 'none') log.info(`[dsh-pet] 查询桥接 pet=${petId} source=${plan.sourceId} state=${plan.state}`);
@@ -649,13 +788,37 @@ export function createChatMemory(deps: ChatMemoryInput) {
       system: body.system,
       history: body.history,
       // 查询指令附在最后（召回实现改写过 userText 也不丢），且只进这一次请求、不落记忆
-      userText: body.userText + plan.instruction,
+      userText: body.userText + plan.instruction + formHint,
       pool,
       actions,
       preferred: configuredModel(found.conf, 'chatModel'),
       image,
     });
-    if (!generated.ok) return generated;
+    if (!generated.ok) {
+      // 口令已听到：回复生成失败也照样变身（动画与 /anim 同链路），只是这轮没有气泡
+      if (forced) {
+        const record = playback.create(petId, forced.action);
+        state.writePet(petId, 'anim', { name: forced.action, playbackId: record.playbackId });
+      }
+      return generated;
+    }
+    if (forced) generated.action = forced.action;
+    // 口令没命中、但模型理解到主人要变身 / 变回（写了 [变身:…] 标记）：这里补上真正的切换与动画
+    const formSwitch = extractFormSwitch(generated.text);
+    generated.text = formSwitch.text;
+    if (!forced && !reverting && formSwitch.form === 'boy' && petForms.get(petId) === undefined) {
+      const anim = transformAnimation(found.conf.animations);
+      if (anim !== undefined) {
+        await petForms.set(petId, anim);
+        generated.action = anim;
+        log.info(`[dsh-pet] 变身（模型理解）pet=${petId} anim=${anim}`);
+      }
+    } else if (!forced && !reverting && formSwitch.form === 'girl' && petForms.get(petId) !== undefined) {
+      await petForms.set(petId, null);
+      log.info(`[dsh-pet] 变回（模型理解）pet=${petId}`);
+    }
+    // 语言标记在落盘、出气泡之前剥掉：记忆与字幕里都不留 [语言:en]
+    generated.text = await applyLanguageSwitch(petId, generated.text);
     const now = Date.now();
     // 写回再读一次拿最新内容，占一次短锁；生成期间历史被删过（代数变了）就整轮丢弃。
     const persisted = await writeTurn({
@@ -672,6 +835,7 @@ export function createChatMemory(deps: ChatMemoryInput) {
       epochAtStart,
     });
     if (persisted) {
+      requestNotesUpdate(cfg, found, petId, text);
       // 第三方记忆：落盘后异步接收；不等待、失败只记日志，不能影响这一轮回复。
       captureTurn(provider, {
         petId,
@@ -685,7 +849,7 @@ export function createChatMemory(deps: ChatMemoryInput) {
       // 用户在生成期间删了历史：本轮不落盘、不通知第三方，回复照常返回。
       log.info('[dsh-pet] 生成期间历史被删除，跳过写回与接收 pet=' + petId);
     }
-    await publishReply(cfg, found.pet, petId, generated);
+    await publishReply(cfg, found.pet, petId, generated, plan.image);
     // 同一份文本随返回值带出（叶子照写，不是二选一）
     return { ok: true as const, text: generated.text, ...(generated.image ? { image: generated.image } : {}) };
   };
@@ -721,6 +885,10 @@ export function createChatMemory(deps: ChatMemoryInput) {
         }
         await writeMemory(mem);
       }
+      // 长期笔记跟着删：清空 → 笔记删掉；删到已整理过的轮次 → 标记重建（不在锁里等它写盘之外的事）
+      if (removed > 0 || ts === undefined) {
+        await notes.onHistoryDeleted(found.entry, petId, ts === undefined ? undefined : ts);
+      }
       // 只记数量与动作，不打正文（记忆内容是用户隐私）
       log.info(`[dsh-pet] 删除对话记忆 pet=${petId}，removed=${removed}` + (ts === undefined ? '（清空）' : ''));
       return { ok: true as const, removed };
@@ -755,6 +923,12 @@ export function createChatMemory(deps: ChatMemoryInput) {
     deleteOrphans,
     getActivePetId,
     setActivePetId,
+    /** 宠物当前变身形态（动画名）；原形 = undefined。语音服务据此换嗓子。 */
+    petFormOf: (petId: string): string | undefined => petForms.get(petId),
+    /** 对话语言存取（`/language` 路由读写；与模型用标记切换的是同一份状态）。 */
+    petLanguages,
+    /** 长期记忆笔记（读取与测试等待用）。 */
+    notes,
   };
 }
 /** 对话与记忆的产出（供下游工厂按需 Pick）。 */

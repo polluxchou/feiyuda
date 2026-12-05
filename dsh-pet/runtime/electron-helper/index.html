@@ -196,6 +196,34 @@
       .pet-bubble.is-tier {
         max-width: min(calc(var(--f) * 16), calc(var(--pet-size, 462px) * 2 - var(--f) * 0.6593 * 2));
       }
+      /* 地址图（直播间截图）：高度不超过宽度（窗口上边距按方图预留，竖图不裁会顶出窗口），
+         取画面上半部分（直播间主播多在上半）；点图看原图，所以给放大镜光标 */
+      /* 截图气泡：图左字右。整泡高度 = max(图高, 文字高)，长回复不会因为叠一张竖图而顶出窗口；
+         图宽 5.9f、最高 10.5f，正好放下 9:16 的直播竖屏（窗口上边距约 11f + 气泡与身体重叠 2.4f）。
+         更竖的图按 cover 裁、取上半部（主播多在上半）；点图看原图。 */
+      .pet-bubble.has-shot {
+        display: flex;
+        align-items: flex-start;
+        gap: calc(var(--f) * 0.4835);
+        max-width: min(calc(var(--f) * 17.5), 100%);
+      }
+      .pet-bubble.has-shot > div {
+        flex: 1 1 auto;
+        min-width: 0;
+        max-width: calc(var(--f) * 10.989);
+      }
+      .pet-bubble .pet-bub-img.pet-bub-shot {
+        flex: none;
+        width: calc(var(--f) * 5.9);
+        max-width: none;
+        max-height: calc(var(--f) * 10.5);
+        margin: 0;
+        object-fit: cover;
+        object-position: center 30%;
+      }
+      .pet-bubble.has-img:has(.pet-bub-shot) {
+        cursor: zoom-in;
+      }
       .pet-bub-sub {
         font-size: calc(var(--f) * 0.7692);
         color: rgba(43, 43, 43, 0.6);
@@ -422,6 +450,71 @@
           transition: none;
         }
       }
+      /* 头顶半圈快捷按钮（sprite/radial.js）：收起态叠在圆心、缩小透明，展开时弹到半圆上 */
+      .pet-radial-btn {
+        position: fixed;
+        width: 38px;
+        height: 38px;
+        margin: 0;
+        padding: 0;
+        border: 1px solid rgba(91, 108, 220, 0.35);
+        border-radius: 50%;
+        background: rgba(255, 255, 255, 0.95);
+        color: #4a5bd4;
+        display: grid;
+        place-items: center;
+        cursor: pointer;
+        box-shadow: 0 4px 12px rgba(40, 50, 120, 0.22);
+        z-index: 60;
+        opacity: 0;
+        pointer-events: none;
+        transform: translate(calc(-50% + var(--dx, 0px)), calc(-50% + var(--dy, 0px))) scale(0.2);
+        transition:
+          transform 0.26s cubic-bezier(0.34, 1.56, 0.64, 1),
+          opacity 0.16s ease,
+          background-color 0.12s ease;
+      }
+      .pet-radial.is-open .pet-radial-btn {
+        opacity: 1;
+        pointer-events: auto;
+        transform: translate(-50%, -50%) scale(1);
+      }
+      .pet-radial.is-open .pet-radial-btn:hover {
+        background: #eef0ff;
+        transform: translate(-50%, -50%) scale(1.12);
+      }
+      .pet-radial.is-open .pet-radial-btn:active {
+        transform: translate(-50%, -50%) scale(0.94);
+      }
+      /* 男孩子主题（<html data-pet-theme="boy">，sprite/radial.js 的 PetI18n 写入）：深灰紫底 + 琥珀黄图标 + 灰蓝描边，悬停反色 */
+      html[data-pet-theme='boy'] .pet-radial-btn {
+        border-color: rgba(133, 138, 161, 0.7);
+        background: rgba(87, 83, 94, 0.97);
+        color: #fcc255;
+        box-shadow: 0 4px 12px rgba(30, 28, 38, 0.4);
+      }
+      html[data-pet-theme='boy'] .pet-radial.is-open .pet-radial-btn:hover {
+        background: #fcc255;
+        color: #57535e;
+      }
+      /* 對話彈窗改成日漫「想法泡泡」：浮在頭頂、圓潤外框，尾巴是一串由大到小的圓圈（sprite/menu.js placeThoughtTrail） */
+      .dsh-pet-chat.is-thought {
+        border-radius: 22px;
+        border: 2px solid rgba(43, 43, 43, 0.78);
+        box-shadow: 0 6px 18px rgba(0, 0, 0, 0.16);
+        padding: 2px 4px;
+      }
+      .pet-thought-dot {
+        position: fixed;
+        z-index: 2147483000;
+        border-radius: 50%;
+        background: rgba(255, 255, 255, 0.98);
+        border: 2px solid rgba(43, 43, 43, 0.78);
+        box-shadow: 0 2px 6px rgba(0, 0, 0, 0.14);
+        transform: translate(-50%, -50%);
+        pointer-events: none;
+        box-sizing: border-box;
+      }
     </style>
   </head>
   <body>
@@ -451,6 +544,7 @@
     <script src="./sprite/input.js"></script>
     <script src="./sprite/bubble.js"></script>
     <script src="./sprite/menu.js"></script>
+    <script src="./sprite/radial.js"></script>
     <script src="./events.js"></script>
     <script src="./renderer.js"></script>
   </body>

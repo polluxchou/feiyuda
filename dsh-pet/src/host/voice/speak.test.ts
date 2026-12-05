@@ -19,6 +19,7 @@ interface ServiceOptions {
   timeoutMs?: number;
   /** 请求不带 voice 时读到的配置值；缺省 `demo/v1`。 */
   configuredVoice?: () => string | undefined;
+  voiceOverride?: (limitedId: string) => string;
   staleWaitMs?: number;
 }
 
@@ -45,6 +46,7 @@ async function withService(
       userRoot: root,
       configuredVoice: options.configuredVoice ?? (() => 'demo/v1'),
       ...(options.staleWaitMs === undefined ? {} : { staleWaitMs: options.staleWaitMs }),
+      ...(options.voiceOverride === undefined ? {} : { voiceOverride: options.voiceOverride }),
     });
     await run(voice, root);
   } finally {
@@ -202,6 +204,27 @@ test('不传 voice 时用配置值；传了就以请求为准', async () => {
   );
 });
 
+test('voiceOverride：配置值与请求值都先过一遍再解析（变身换嗓子）', async () => {
+  const seen: string[] = [];
+  let transformed = true;
+  await withService(
+    async (voice) => {
+      await voice.speak({ text: '配置值' });
+      await voice.speak({ text: '显式原音色', voice: 'demo/v1' });
+      transformed = false;
+      await voice.speak({ text: '变回之后' });
+      assert.deepEqual(seen, ['v2', 'v2', 'v1'], '变身中 v1 → v2，变回后恢复 v1');
+    },
+    {
+      voiceOverride: (id) => (transformed && id === 'demo/v1' ? 'demo/v2' : id),
+      synthesize: async (input) => {
+        seen.push(input.voice);
+        return new Uint8Array([1]);
+      },
+    },
+  );
+});
+
 test('传给实现的 text 已 trim、voice 去掉了 provider 前缀', async () => {
   let received: { text: string; voice: string } | undefined;
   await withService(
@@ -230,6 +253,31 @@ test('同一输入第二次：命中缓存，不再调用实现', async () => {
     {
       synthesize: async () => {
         calls += 1;
+        return new Uint8Array([1, 2, 3]);
+      },
+    },
+  );
+});
+
+test('同一句还在合成时又来请求：等那一份，不重复合成（预热与端上取声撞在一起）', async () => {
+  let calls = 0;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  await withService(
+    async (voice) => {
+      const first = voice.speak({ text: '撞在一起的一句' });
+      await waitFor(() => calls === 1);
+      const second = voice.speak({ text: '撞在一起的一句' });
+      release();
+      const [a, b] = await Promise.all([first, second]);
+      assert.equal(a.ok, true);
+      assert.deepEqual(b, a, '第二个请求拿到同一份结果');
+      assert.equal(calls, 1, '只合成一次');
+    },
+    {
+      synthesize: async () => {
+        calls += 1;
+        await gate;
         return new Uint8Array([1, 2, 3]);
       },
     },

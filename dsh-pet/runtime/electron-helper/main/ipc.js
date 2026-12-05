@@ -192,6 +192,15 @@ function registerIpc({ ipcMain, petWindows, shell, openTarget, petRoute }) {
     }
   });
 
+  // 气泡里的截图点开看原图：只放行 http(s)，原样交给系统浏览器（不换发任何令牌）。
+  ipcMain.on('pet:open-image', (event, payload) => {
+    const url = payload && typeof payload === 'object' ? String(payload.url || '') : '';
+    if (!/^https?:[/][/]/.test(url)) return;
+    shell.openExternal(url).catch((error) => {
+      console.error('[dsh-pet-desktop-helper] open image failed:', error);
+    });
+  });
+
   // 只叫窗口、不改去向：被别的窗口挡住时把主窗口提到前台。
   ipcMain.on('pet:focus-host', (event, payload) => {
     if (openTarget !== 'desktop') return;

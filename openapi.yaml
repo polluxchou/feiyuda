@@ -1369,6 +1369,57 @@ paths:
         "405":
           $ref: "#/components/responses/MethodNotAllowed"
 
+  /dsh-pet-7340/language:
+    get:
+      tags: [Action]
+      operationId: getPetLanguage
+      summary: 读桌宠当前的对话语言
+      description: |
+        返回这只宠物说话用的语言（`zh` 中文，缺省；`en` 英文）。与对话里模型用 `[语言:en]` 标记
+        切换的是同一份状态，重启后保持。
+      parameters:
+        - $ref: "#/components/parameters/PetIdQuery"
+      responses:
+        "200":
+          description: |
+            成功带 `language`；失败通过 `ok: false` 表达（`pet-required` / `unknown-pet`）。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/OkResponse"
+                  - $ref: "#/components/schemas/FailureResponse"
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
+    post:
+      tags: [Action]
+      operationId: setPetLanguage
+      summary: 设置桌宠的对话语言
+      description: |
+        把对话语言切到 `lang`（`zh` / `en`），之后的对话回复与碎碎念都用新语言。头顶快捷按钮里的
+        地球键就调用它。**幂等**：语言没变也回 `ok: true`（`changed: false`）。语音与字幕提示由调用方自己负责。
+      parameters:
+        - $ref: "#/components/parameters/PetIdQuery"
+        - name: lang
+          in: query
+          required: true
+          description: 目标语言，只认 `zh` 或 `en`。
+          schema:
+            type: string
+            enum: [zh, en]
+      responses:
+        "200":
+          description: |
+            成功带 `language` 与 `changed`；`lang` 非法时 `ok: false`、`reason: bad-request`。
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/OkResponse"
+                  - $ref: "#/components/schemas/FailureResponse"
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
+
   /dsh-pet-7340/pose:
     get:
       tags: [Action]

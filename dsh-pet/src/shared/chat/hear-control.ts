@@ -18,6 +18,9 @@ import {
   type HearRecorder,
 } from '../hear.ts';
 
+/** 按下到松开短于它算「点一下」：进入免按住模式，说完自动收尾；更长算按住说话，松手收尾。 */
+const TAP_MS = 400;
+
 /** 录音阶段的四态：`starting` 是等麦克风授权的那一小段，`transcribing` 是等识别结果。 */
 type HearState = 'idle' | 'starting' | 'recording' | 'transcribing';
 
@@ -42,6 +45,8 @@ export interface HearControlOptions {
   readonly resizeInput: () => void;
   /** 识别地址；空串表示这个入口没接识别。 */
   readonly hearUrl: string;
+  /** 识别文字落进输入框之后调用（语音直发：说完即发送）；不给则只填字、等回车。 */
+  readonly onRecognized?: () => void;
 }
 
 /** 控件对外只暴露四个动作。 */
@@ -63,12 +68,16 @@ export interface HearControl {
  * @returns 开始、收尾与释放三个动作。
  */
 export function createHearControl(opts: HearControlOptions): HearControl {
-  const { micBtn, input, hint, resizeInput, hearUrl } = opts;
+  const { micBtn, input, hint, resizeInput, hearUrl, onRecognized } = opts;
   let hearState: HearState = 'idle';
   let recorder: HearRecorder | null = null;
   let hearTimer = 0;
   /** 还没拿到麦克风就松手了：等 startRecording 一返回立刻收尾，避免麦克风一直开着。 */
   let wasReleasedEarly = false;
+  /** 按下的时刻：松手时据此区分「点一下」与「按住」。 */
+  let pressedAt = 0;
+  /** 免按住模式：点一下开录后不等松手，靠说完判定自动收尾（再点一下可提前结束）。 */
+  let handsFree = false;
 
   /** 按钮外观：录音阶段画红，识别阶段禁用（避免连点开两次）。 */
   const paint = (): void => {
@@ -147,6 +156,7 @@ export function createHearControl(opts: HearControlOptions): HearControl {
       }
       hint.hide();
       insertText(text);
+      onRecognized?.();
     } catch (e) {
       hint.flash('录音出错：' + (e instanceof Error ? e.message : String(e)));
     } finally {
@@ -157,6 +167,13 @@ export function createHearControl(opts: HearControlOptions): HearControl {
 
   /** 开录：先要麦克风，拿到了才开始计时。 */
   const start = async (): Promise<void> => {
+    if (handsFree && hearState === 'recording') {
+      // 免按住模式下再按一下（按钮 / M 键 / 头顶菜单）：提前结束并识别；这一下的松手不再算新的按压
+      handsFree = false;
+      pressedAt = 0;
+      void stop();
+      return;
+    }
     const blocked = blockedReason();
     if (blocked !== '') {
       hint.flash(blocked);
@@ -168,6 +185,8 @@ export function createHearControl(opts: HearControlOptions): HearControl {
     if (document.activeElement === input) input.blur();
     hearState = 'starting';
     wasReleasedEarly = false;
+    handsFree = false;
+    pressedAt = Date.now();
     paint();
     hint.show('正在打开麦克风…');
     try {
@@ -191,6 +210,24 @@ export function createHearControl(opts: HearControlOptions): HearControl {
         void stop(); // 上限到了自动收尾，不必等松手
         return;
       }
+      if (handsFree) {
+        const ep = rec.endpoint();
+        if (ep === 'ended') {
+          void stop(); // 说完了：直接识别并发送
+          return;
+        }
+        if (ep === 'no-speech') {
+          rec.cancel();
+          recorder = null;
+          window.clearInterval(hearTimer);
+          hearState = 'idle';
+          paint();
+          hint.flash('没听到你说话，已停止');
+          return;
+        }
+        hint.show(ep === 'speaking' ? '在听…说完停一下就会自动发送' : '请说话…（再点一下结束）');
+        return;
+      }
       const total = Math.floor(rec.elapsedMs() / 1000);
       hint.show('录音中 ' + Math.floor(total / 60) + ':' + String(total % 60).padStart(2, '0') + ' · 松开结束');
     }, 200);
@@ -207,8 +244,16 @@ export function createHearControl(opts: HearControlOptions): HearControl {
     }
     void start();
   });
-  /** 松手或指针被系统抢走（切窗口）都算说完；还在等麦克风时先记下，等它回来立刻收尾。 */
+  /**
+   * 松手：按得很短（点一下）就转成免按住模式继续听；按住过的才算说完。
+   * 指针被系统抢走（切窗口）也走这里；还在等麦克风时先记下，等它回来立刻收尾。
+   */
   const onRelease = (): void => {
+    if (pressedAt === 0 || handsFree) return;
+    if ((hearState === 'starting' || hearState === 'recording') && Date.now() - pressedAt < TAP_MS) {
+      handsFree = true;
+      return;
+    }
     if (hearState === 'starting') {
       wasReleasedEarly = true;
       return;
@@ -220,10 +265,12 @@ export function createHearControl(opts: HearControlOptions): HearControl {
 
   return {
     start: () => void start(),
-    stop: () => void stop(),
+    // 外部的「松手」（M 键、头顶圆形菜单）与按钮松手同一套判定：点一下 = 免按住
+    stop: onRelease,
     isHearing: () => hearState === 'recording',
     dispose: () => {
       window.clearInterval(hearTimer);
+      handsFree = false;
       // 关弹窗时麦克风必须立刻松手：录音中直接丢弃，不等识别
       if (recorder) {
         recorder.cancel();

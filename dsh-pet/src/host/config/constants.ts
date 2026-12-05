@@ -55,6 +55,7 @@ export const GLOBAL_DEFAULT_KEYS = [
   'confineToScreen',
   'voiceEnabled',
   'voiceName',
+  'formVoiceName',
   'voiceVolume',
   'voiceWhisperEnabled',
   'voiceTodoEnabled',

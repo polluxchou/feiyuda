@@ -103,6 +103,7 @@ export function createStandaloneAi(
     paused: false,
     saving: false,
     active: undefined,
+    tools: () => dependencies.tools?.() ?? [],
     ready(): boolean {
       return (
         !runtime.disposed &&

@@ -102,6 +102,9 @@
   // 用哪个音色念：`provider/音色` 形态，取值见 /voice/voices（内置的是 edge/<音色>）。
   // 写错或留空即解析不到 → 合成失败并告警，不会替你换一个嗓子。
   "voiceName": "edge/zh-CN-XiaoyiNeural",
+  // 变身（口令变成男孩子）期间改用的音色，变回原形就恢复 voiceName。同样是 `provider/音色` 形态。
+  // 只替换 voiceName 那个嗓子：设置页试听别的音色不受影响。默认 DeepSeek 男声「暗潮」。
+  "formVoiceName": "deepseek/tide",
   // 语音输入用哪个实现转写：取值见 GET /voice/hear-providers（内置的是 dsh）。
   // 写错或留空即解析不到 → 识别失败并告警，不会替你换一个实现。
   "speechProvider": "dsh",
@@ -121,6 +124,9 @@
   "lookupBridgeRounds": 2,
   // 结果到了而用户多久没再说话（毫秒），桌宠就主动冒泡把结果说出来。
   "lookupPushAfterMs": 6000,
+  // 问到某个直播间时，从这个后台找该直播间今天（日本时间）最新的一张截图，随回复显示在头顶；空串 = 不找。
+  // 用公会后台的登录（npm run guild:login），需要与后台同一个 Supabase 项目。
+  "liveShotApiBase": "https://mcn.agenova.chat",
   // 播放音量（全局）：0–1 的小数，1 = 最大音量（100%），0 = 静音。四类语音共用这一个音量。
   // 只改播放响度，不重新合成音频，所以调它不会多花一次 TTS 请求。
   "voiceVolume": 1,
@@ -473,7 +479,10 @@
         "工作状态-原地踱步张望",  // index 3 waiting（approval/asked 等待批准）
         "工作状态-雀跃庆祝",      // index 4 success（turn/end completed 完成）
         "工作状态-垂头叹气冒汗"   // index 5 error（turn/end error/max-tokens 出错/达上限）
-      ]
+      ],
+      // 变身口令：对话（打字或语音）里说「你吃个螃蟹变身男孩子吧」或「变为一个吃螃蟹的男孩子」时必播（不经模型挑选），
+      // 口令匹配见 src/host/chat-action.ts 的 phraseAction；只取第一档。
+      "transform": ["变身啃蟹男孩"]
     },
     // 睡觉动作（可选）：外层是「套」——每次入睡随机挑一整套，start → loop → end 都从这套里取，
     //   否则会出现「蹲着入睡、趴着醒来」。每套的三段各是候选数组，进入该段时随机挑一个

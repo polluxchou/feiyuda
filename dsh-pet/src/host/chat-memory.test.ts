@@ -219,6 +219,57 @@ describe('createChatMemory —— 指定配图的碎碎念', () => {
     }
   });
 
+  test('要念的句子先合成进语音缓存再写气泡；合成失败不挡气泡，没开语音不预热', async () => {
+    const ws = tempWorkspace({ voiceEnabled: true });
+    const order: string[] = [];
+    const make = (prewarm: (t: string) => Promise<void>) =>
+      createChatMemory({
+        ctx: fakeCtx('在的呀'),
+        configPaths: ws.configPaths,
+        log: { info: () => {}, warn: () => {}, error: () => {} },
+        memeDirsFor: () => [],
+        playback: { create: () => ({ playbackId: 'pb' }) },
+        state: { writePet: (_p: string, leaf: string) => order.push('write:' + leaf) },
+        userRoot: ws.userRoot,
+        prewarmVoice: prewarm,
+      } as unknown as ChatMemoryInput);
+    try {
+      await make(async (t) => {
+        order.push('warm:' + t);
+      }).chatWithPet('main', '在吗');
+      assert.deepEqual(order, ['warm:在的呀', 'write:say']);
+
+      order.length = 0;
+      const r = await make(async () => {
+        throw new Error('tts down');
+      }).chatWithPet('main', '在吗');
+      assert.equal(r.ok, true);
+      assert.deepEqual(order, ['write:say']);
+    } finally {
+      rmSync(ws.dir, { recursive: true, force: true });
+    }
+
+    const quiet = tempWorkspace();
+    const warmed: string[] = [];
+    try {
+      await createChatMemory({
+        ctx: fakeCtx('在的呀'),
+        configPaths: quiet.configPaths,
+        log: { info: () => {}, warn: () => {}, error: () => {} },
+        memeDirsFor: () => [],
+        playback: { create: () => ({ playbackId: 'pb' }) },
+        state: { writePet: () => {} },
+        userRoot: quiet.userRoot,
+        prewarmVoice: async (t: string) => {
+          warmed.push(t);
+        },
+      } as unknown as ChatMemoryInput).chatWithPet('main', '在吗');
+      assert.deepEqual(warmed, []);
+    } finally {
+      rmSync(quiet.dir, { recursive: true, force: true });
+    }
+  });
+
   test('voiceTo：传了就用传的，没传按 display 推导（默认宠物 display=both → desktop）', async () => {
     const ws = poolWorkspace({ voiceEnabled: true });
     const records: Array<{ petId: string; leaf: string; data: Record<string, unknown> }> = [];

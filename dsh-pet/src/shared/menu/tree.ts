@@ -103,6 +103,7 @@ const EVENT_LABELS: Record<string, string> = {
   balance: '余额档位',
   whisper: '碎碎念',
   workStatus: '工作状态',
+  transform: '变身',
 };
 
 /** 把动画名包成叶子。 */

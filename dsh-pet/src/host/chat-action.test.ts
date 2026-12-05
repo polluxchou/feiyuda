@@ -11,7 +11,16 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { actionInstruction, chatActionNames, extractChatAction } from './chat-action.ts';
+import {
+  actionInstruction,
+  asksToRevert,
+  chatActionNames,
+  extractChatAction,
+  extractFormSwitch,
+  formSwitchInstruction,
+  phraseAction,
+  transformAnimation,
+} from './chat-action.ts';
 
 /** 与 assets/config.jsonc 同形状的最小动画配置：categories 之外还有各种不该进名单的池 */
 const ANIMATIONS = {
@@ -142,5 +151,92 @@ describe('extractChatAction —— 动作标记的采纳与剥离', () => {
     const r = extractChatAction('好的\n[动作:优雅女仆舞]', []);
     assert.equal(r.action, undefined);
     assert.equal(r.text, '好的');
+  });
+});
+
+describe('phraseAction —— 变身口令必播', () => {
+  const anims = { events: { transform: ['变身啃蟹男孩'] } };
+
+  test('简繁与语音常见说法都命中，取 events.transform 第一档', () => {
+    for (const text of [
+      '你吃个螃蟹变身男孩子吧',
+      '变为一个吃螃蟹的男孩子',
+      '變為一個吃螃蟹的男孩子',
+      '吃个螃蟹變身男孩子',
+      '你啃个螃蟹变成小男孩吧',
+      '变成一个吃螃蟹的男孩子',
+      '你变成一个吃螃蟹的男孩子吧',
+      '變成一個吃螃蟹的男孩子',
+      '变身吃螃蟹的小男孩',
+      '快变成啃螃蟹的男生！',
+    ]) {
+      assert.equal(phraseAction(text, anims)?.action, '变身啃蟹男孩', text);
+    }
+  });
+
+  test('没说变身、或几个字隔得很远都不算', () => {
+    assert.equal(phraseAction('我想吃螃蟹', anims), undefined);
+    assert.equal(phraseAction('吃个螃蟹吧', anims), undefined);
+    assert.equal(phraseAction('那个男孩子在吃螃蟹', anims), undefined);
+    // 主人定的规则：一句话里有「变」和「男孩子」就算（不要求挨着），所以隔得远也命中
+    assert.equal(phraseAction('变成小猫。后来我们去吃了螃蟹，旁边有个男孩', anims)?.action, '变身啃蟹男孩');
+  });
+
+  test('没配 events.transform 时口令不生效；候选数组取第一个', () => {
+    assert.equal(phraseAction('变成一个吃螃蟹的男孩子', {}), undefined);
+    assert.equal(phraseAction('变成一个吃螃蟹的男孩子', { events: { transform: [['甲', '乙']] } })?.action, '甲');
+  });
+
+  test('提示要求回复配合变身、且不再写动作标记', () => {
+    const hint = phraseAction('变成一个吃螃蟹的男孩子', anims)?.hint ?? '';
+    assert.match(hint, /变身男孩子/);
+    assert.match(hint, /不要写 \[动作/);
+  });
+});
+
+describe('asksToRevert —— 变回女孩子', () => {
+  test('「变为女孩子」及常见说法命中', () => {
+    for (const text of ['变为女孩子', '你变回女孩子吧', '變為女孩子', '快变成女生']) assert.equal(asksToRevert(text), true, text);
+  });
+  test('不相干的话不算，变身男孩的口令也不算', () => {
+    for (const text of ['女孩子在吃螃蟹', '你吃个螃蟹变身男孩子吧', '变为一个吃螃蟹的男孩子']) {
+      assert.equal(asksToRevert(text), false, text);
+    }
+  });
+});
+
+describe('主人定的关键词规则', () => {
+  const animations = { events: { transform: ['变身啃蟹男孩'] } };
+  test('变 + 男孩子、或提到 Eggy / 蛋仔 → 变男孩子', () => {
+    for (const t of ['你能变一下吗，我想看男孩子', '我想见见 Eggy', '蛋仔出来', 'bring EGGY back']) {
+      assert.equal(phraseAction(t, animations)?.action, '变身啃蟹男孩', t);
+    }
+  });
+  test('变 + 女孩子 → 变回大肥鱼', () => {
+    for (const t of ['好了，变回原来的女孩子吧', '變一下，我要女孩子']) assert.equal(asksToRevert(t), true, t);
+    assert.equal(asksToRevert('让大肥鱼回来吧'), false, '没有「变」+「女孩子」不算（交给模型理解）');
+  });
+});
+
+describe('变身：不提螃蟹的直说 + 模型标记', () => {
+  const animations = { events: { transform: ['变身啃蟹男孩'] } };
+  test('「变身男孩子」「变身成男孩子」「变成男生吧」都算口令；「变成女孩子」不算', () => {
+    for (const t of ['变身男孩子', '变身成男孩子', '变成男生吧']) {
+      assert.equal(phraseAction(t, animations)?.action, '变身啃蟹男孩', t);
+    }
+    assert.equal(phraseAction('变成女孩子', animations), undefined);
+  });
+  test('transformAnimation 取配置里的第一个，没配为 undefined', () => {
+    assert.equal(transformAnimation(animations), '变身啃蟹男孩');
+    assert.equal(transformAnimation({}), undefined);
+  });
+  test('extractFormSwitch 剥标记并给出形态', () => {
+    assert.deepEqual(extractFormSwitch('Eggy is here!\n[变身:男孩]'), { text: 'Eggy is here!', form: 'boy' });
+    assert.deepEqual(extractFormSwitch('变回来啦\n[變身：女孩]'), { text: '变回来啦', form: 'girl' });
+    assert.deepEqual(extractFormSwitch('没变'), { text: '没变' });
+  });
+  test('formSwitchInstruction 按当前形态教对应的标记', () => {
+    assert.match(formSwitchInstruction(false), /\[变身:男孩\]/);
+    assert.match(formSwitchInstruction(true), /\[变身:女孩\]/);
   });
 });

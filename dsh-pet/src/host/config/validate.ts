@@ -225,6 +225,7 @@ export function topFieldValid(key: string, value: unknown): boolean {
       // 语音播报开关（全局布尔）：只决定念不念，不影响气泡与记忆
       return typeof value === 'boolean';
     case 'voiceName':
+    case 'formVoiceName':
       // 音色必须是「provider/音色」形态；存在性交给语音服务解析时判——配置校验拿不到运行时注册表，
       // 把注册表状态塞进这里会让同一份配置在不同启动顺序下合法与否不一致。
       return typeof value === 'string' && VOICE_ID_PATTERN.test(value);
@@ -234,6 +235,9 @@ export function topFieldValid(key: string, value: unknown): boolean {
     case 'lookupPushAfterMs':
       // 对话时延与查询桥接的调参：非负有限数（毫秒 / 轮数）
       return typeof value === 'number' && Number.isFinite(value) && value >= 0;
+    case 'liveShotApiBase':
+      // 直播间截图来源后台：http(s) 根地址；空串 = 不找截图
+      return typeof value === 'string' && (value === '' || /^https?:\/\//.test(value));
     case 'lookups':
       // 查询源列表：只校验是数组，逐条形状由 ../lookup 解析时校验并跳过坏条目
       return Array.isArray(value);

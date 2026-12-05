@@ -114,6 +114,9 @@ describe('createLookupTracker', () => {
     assert.equal(plan.state, 'answered');
     assert.match(plan.instruction, /小美/);
     assert.match(plan.instruction, /谁开播了/);
+    // 日期时刻成对照抄、口径提醒不省略：防止把「12-05 有采到」与「12-04 16:37」拼成「今天 16:37」
+    assert.match(plan.instruction, /成对照抄/);
+    assert.match(plan.instruction, /口径/);
     assert.equal(t.peek('p'), undefined);
   });
 
@@ -129,7 +132,8 @@ describe('createLookupTracker', () => {
     });
     const r1 = await t.prepare('p', '谁开播了', [m.source]);
     assert.equal(r1.state, 'bridging');
-    assert.match(r1.instruction, /追问/);
+    // 查询中默认不追问：只有主人这句缺必要信息时才问（主人要求：答完不要再加一层追问）
+    assert.match(r1.instruction, /默认不要追问/);
     assert.doesNotMatch(r1.instruction, /查询结果/);
     // 第二轮用户在回答追问，没有再提关键词：仍沿用同一个查询，不重复发请求
     const r2 = await t.prepare('p', '主要看人数', [m.source]);

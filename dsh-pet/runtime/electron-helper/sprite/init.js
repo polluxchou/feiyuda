@@ -61,6 +61,8 @@ Object.assign(PetSprite.prototype, {
     this.moveRef = null;
     this.moveToken = 0;
     this.pendingMove = null;
+    // 变身形态（宿主 pets.<id>.form 叶子）：非空时所有动画都换成这一段素材，直到变回（见 setForm）
+    this.formAnim = null;
     this.customPos = null; // 拖拽后的会话内位置（{rx, ry} 比例）；restart 回角落
     // 上一次上报给主进程的窗口落位键（见 shared 的 windowFitKey）：落位没变就不必再搬窗口，
     // 否则系统翻转 backing scale 引发的 resize 会与原样重发形成自激回路（issue #403）
@@ -178,6 +180,17 @@ Object.assign(PetSprite.prototype, {
     this.bubble.className = 'pet-bubble';
     // 气泡点击按当前槽位分流：说话气泡戳破、工作气泡跳会话、余额气泡切页。都就地吞掉事件，别落到下面的本体命中层。
     this.bubble.addEventListener('click', (e) => {
+      // 点在地址图（直播间截图）上：交给系统浏览器看原图，气泡留着；点文字照旧戳破
+      const shot = this.whisperClickable() && this.whisperUrl ? this.bubble.querySelector('.pet-bub-shot') : null;
+      if (shot && window.petBridge && window.petBridge.openImage) {
+        const r = shot.getBoundingClientRect();
+        if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) {
+          e.stopPropagation();
+          e.preventDefault();
+          window.petBridge.openImage(this.whisperUrl);
+          return;
+        }
+      }
       if (this.whisperClickable()) {
         e.stopPropagation();
         e.preventDefault();
@@ -268,6 +281,7 @@ Object.assign(PetSprite.prototype, {
       // 光标离开窗口：菜单若开着立刻收起（窗口内 DOM，离开即不可达），再恢复穿透。
       // 拖拽中与对话弹窗开着都不恢复：前者会绕过 busy 并丢失 pointerup，后者要留光标回来点输入框。
       this.closeMenu();
+      this.scheduleHideRadial();
       if (!this.dragState.active) {
         this.hoverBody = false;
         this.setTip(false);
@@ -280,7 +294,12 @@ Object.assign(PetSprite.prototype, {
     // 主进程兜底：宠物自己走开、或窗口被别的窗口接走时页面收不到 mousemove，提示会一直亮着；
     // 主进程按光标轮询判定「刚离开身体」后通知这里收起（setTip 幂等，与 mousemove 判定不冲突）。
     if (window.petBridge && typeof window.petBridge.onPointerLeft === 'function') {
-      window.petBridge.onPointerLeft(() => ((this.hoverBody = false), this.setTip(false)));
+      window.petBridge.onPointerLeft(() => {
+        this.hoverBody = false;
+        this.setTip(false);
+        // 主进程只认身体命中区：光标停在头顶按钮上时不收起
+        if (!this.radialHover) this.scheduleHideRadial();
+      });
     }
 
     this.subscribeCollision();

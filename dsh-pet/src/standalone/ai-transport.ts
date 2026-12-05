@@ -168,6 +168,122 @@ export async function* sdkTextStream(
   }
 }
 
+/** 工具循环最多几轮：模型连续要求调用工具超过这个数就停下，防止来回打转。 */
+export const MAX_TOOL_ROUNDS = 3;
+
+/** 工具循环用到的最小工具形状（定义 + 执行器），见 ./guild/tools。 */
+/** 挂了工具时追加到 system 的使用规则。 */
+const TOOL_USE_RULE =
+  '【工具使用规则】需要竞品/直播间数据时，必须在这一轮直接调用工具拿到结果再回答；' +
+  '不要回「我去查一下」「稍等」之类再结束回复，也不要凭印象编数据。' +
+  '每次被问到都要重新查：后台数据随时在更新，对话历史里之前查过的结果或说过的「查不到」都不能直接沿用。' +
+  '主人提到的账号可能带 @ 前缀，原样写进问题即可。' +
+  '调用时把对话上下文（时间窗口、指定的直播间、上一轮提到的条件）写进一句完整的问题。' +
+  '拿到结果后用自己的口吻简短转述，保留关键数字。';
+
+export interface AiTool {
+  readonly name: string;
+  readonly description: string;
+  readonly parameters: Record<string, unknown>;
+  run(args: unknown, signal: AbortSignal): Promise<string>;
+  /** 主人这句话是否一定要先调这个工具（第一轮强制调用，不交给模型判断）。 */
+  mustCall?(userText: string): boolean;
+}
+
+/**
+ * 带工具的一次对话（仅 OpenAI 兼容协议）：非流式调用，模型要调工具就执行后把结果回填再问，
+ * 直到模型给出正文或到达轮数上限。正文整段作为一个文本事件产出。
+ * @param settings - 成品配置。
+ * @param request - 规范化后的请求。
+ * @param tools - 可用工具；名字不在其中的调用一律回「未知工具」。
+ * @param signal - 取消信号（工具执行也受它约束）。
+ * @param fetcher - 底层 fetch（只用于模型请求；工具自己发请求）。
+ * @param onToolCall - 工具被调用时的通知（只给名字，不给参数，用于日志）。
+ * @returns 文本事件序列。
+ */
+export async function* sdkToolChat(
+  settings: Readonly<StandaloneAiSettings>,
+  request: AiRequest,
+  tools: readonly AiTool[],
+  signal: AbortSignal,
+  fetcher: AiFetch,
+  onToolCall?: (name: string) => void,
+): AsyncIterable<AiTransportEvent> {
+  if (settings.protocol !== 'openai-compatible') throw new Error('Tool calling needs an OpenAI-compatible endpoint.');
+  const client = new OpenAI({
+    apiKey: settings.apiKey,
+    baseURL: settings.baseUrl.replace(/\/+$/, ''),
+    maxRetries: 0,
+    timeout: settings.timeoutMs,
+    fetch: isolatedFetch(settings, fetcher),
+    logger: quiet,
+    logLevel: 'off' as const,
+    organization: null,
+    project: null,
+    webhookSecret: null,
+  });
+  const byName = new Map(tools.map((tool) => [tool.name, tool]));
+  const toolDefs: OpenAI.Chat.Completions.ChatCompletionTool[] = tools.map((tool) => ({
+    type: 'function',
+    function: { name: tool.name, description: tool.description, parameters: tool.parameters },
+  }));
+  // 人设提示要求回复短、像聊天，模型容易只说「我去查一下」而不真的调工具：这里补一条硬性规则。
+  const system = [request.system, TOOL_USE_RULE].filter(Boolean).join('\n\n');
+  const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
+    { role: 'system', content: system },
+    ...request.messages,
+  ];
+  // 模型会被对话历史里自己说过的「查不到」带偏而不再调工具：命中关键词时第一轮直接指定工具
+  const last = request.messages[request.messages.length - 1];
+  const lastText = last?.role === 'user' ? last.content : '';
+  const forced = tools.find((tool) => tool.mustCall?.(lastText));
+  for (let round = 0; ; round++) {
+    // 最后一轮不再给工具：逼模型用已拿到的结果作答，而不是继续要工具
+    const offerTools = round < MAX_TOOL_ROUNDS;
+    const toolChoice: OpenAI.Chat.Completions.ChatCompletionToolChoiceOption =
+      round === 0 && forced ? { type: 'function', function: { name: forced.name } } : 'auto';
+    const completion = await client.chat.completions.create(
+      {
+        model: settings.model,
+        messages,
+        max_tokens: settings.maxTokens,
+        n: 1,
+        ...(offerTools ? { tools: toolDefs, tool_choice: toolChoice } : {}),
+      },
+      { signal },
+    );
+    const message = completion.choices.find((choice) => choice.index === 0)?.message;
+    if (!message) return;
+    if (message.refusal) {
+      yield { refusal: true };
+      return;
+    }
+    const calls = (message.tool_calls ?? []).filter((call) => call.type === 'function');
+    if (!offerTools || calls.length === 0) {
+      if (message.content) yield { text: message.content };
+      return;
+    }
+    messages.push({ role: 'assistant', content: message.content ?? '', tool_calls: calls });
+    for (const call of calls) {
+      const tool = byName.get(call.function.name);
+      onToolCall?.(call.function.name);
+      let output: string;
+      if (!tool) {
+        output = `未知工具：${call.function.name}`;
+      } else {
+        let args: unknown;
+        try {
+          args = JSON.parse(call.function.arguments || '{}');
+        } catch {
+          args = undefined;
+        }
+        output = args === undefined ? '工具参数不是合法 JSON' : await tool.run(args, signal);
+      }
+      messages.push({ role: 'tool', tool_call_id: call.id, content: output });
+    }
+  }
+}
+
 /** 判断是否为鉴权失败。 */
 export function isAuthenticationFailure(error: unknown): boolean {
   return (

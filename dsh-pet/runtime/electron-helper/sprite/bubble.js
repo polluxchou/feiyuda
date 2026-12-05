@@ -92,12 +92,16 @@ Object.assign(PetSprite.prototype, {
           ? S.createMemeImageFromUrl(this.whisperUrl)
           : S.createMemeImage(this.whisperImage, BASE, this.assetRoot)
         : null;
+    // 地址图（直播间截图等）多半是竖图：标记一下，CSS 把它裁成不高于宽的方块（窗口上边距按方图预留），点图看原图
+    if (whisperImg && this.whisperUrl) whisperImg.classList.add('pet-bub-shot');
     this.bubble.classList.toggle(
       'is-whisper',
       // 余额「文字说明」也套紧凑变体：字号更小、宽度下限更窄，多行说明更紧凑
       slot === 'whisper' || slot === 'work' || (slot === 'balance' && this.balanceWrap),
     );
     this.bubble.classList.toggle(S.MEME_BUBBLE_CLASS, !!whisperImg);
+    // 截图气泡改左右排（图左字右）：竖图 + 长回复上下叠会高过窗口上边距，顶端被切掉
+    this.bubble.classList.toggle('has-shot', !!(whisperImg && this.whisperUrl));
     // 可点/展开两个状态类：可点 → 气泡参与命中区（见 syncInputRegions）；index>0 → 更宽的盒与紧凑字号。
     // 展开态仅内置 windows 的窗口明细与用量页使用；custom 各页是对等页面，翻页不切紧凑字号。
     const isCustom = !!(this.balanceState && S.customViews(this.balanceState));

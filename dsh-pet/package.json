@@ -80,6 +80,7 @@
     "ensure:electron": "node scripts/ensure-electron.mjs",
     "start:desktop": "node scripts/start-desktop.mjs",
     "standalone": "node lib/standalone.js",
+    "guild:login": "node scripts/guild-login.mjs",
     "start:app": "node scripts/start-app.mjs",
     "dist": "node scripts/dist.mjs",
     "release": "node scripts/publish.mjs",

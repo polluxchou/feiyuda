@@ -13,6 +13,15 @@ const OPEN_LABEL = { desktop: '打开软件', standalone: '打开 AI 设置', we
 /** 睡觉拒绝台词的气泡时长（ms）：比默认 10s 略短，它只是「被打扰了」的一句回绝。 */
 const SLEEP_REFUSE_BUBBLE_MS = 8000;
 
+/** 想法泡泡與頭頂之間的距離（px）：留給尾巴那串小圓圈。 */
+const THOUGHT_GAP_PX = 34;
+/** 想法泡泡的尾巴：t = 從泡泡（0）到頭頂（1）的位置比例，size = 圓圈直徑（px），由大到小。 */
+const THOUGHT_DOTS = [
+  { t: 0.22, size: 14 },
+  { t: 0.55, size: 10 },
+  { t: 0.85, size: 6 },
+];
+
 Object.assign(PetSprite.prototype, {
   onContextMenu(e) {
     const d = this.dragState;
@@ -65,9 +74,9 @@ Object.assign(PetSprite.prototype, {
     // 放在最后——「更多」不插在工具项与动作之间。
     const more = S.buildMoreBranch(this.menuItems);
     // 条目级 menu 决定一级显示哪些项、什么顺序；没配（或空数组）时原样返回，默认菜单不变。
-    const tree = S.applyMenuConfig(
-      tools.concat(S.buildMenuTree(this.animations), tail, more ? [more] : []),
-      this.pet.menu,
+    // 界面语言（头顶地球键）：先按配置裁剪，再翻译显示文案；素材叶子与第三方项不翻（见 PetI18n.tMenu）。
+    const tree = PetI18n.tMenu(
+      S.applyMenuConfig(tools.concat(S.buildMenuTree(this.animations), tail, more ? [more] : []), this.pet.menu),
     );
     if (!tree.length) return;
     this.menuOpen = true;
@@ -296,6 +305,60 @@ Object.assign(PetSprite.prototype, {
     this.showChatFromMenu(undefined, encoded);
   },
 
+  /**
+   * 對話彈窗（想法泡泡）的落點：頭頂正上方置中，與頭頂之間留 THOUGHT_GAP_PX 給一串小圓圈。
+   * 頭頂空間不夠（宠物贴着屏幕顶端）才退到身體右側；右側也放不下就放左側。
+   * 回傳的是期望落點，最後仍由 chatDialogPosition 夾回可見矩形。
+   */
+  thoughtAnchor(size) {
+    const hit = this.hit.getBoundingClientRect();
+    const w = size && size.width ? size.width : 160;
+    const h = size && size.height ? size.height : 80;
+    const clamp = this.visibleClampRect() || { x: 0, y: 0, w: window.innerWidth, h: window.innerHeight };
+    const aboveY = hit.top - THOUGHT_GAP_PX - h;
+    if (aboveY >= clamp.y + 4) {
+      return { x: hit.left + hit.width / 2 - w / 2, y: aboveY };
+    }
+    const rightX = hit.right + THOUGHT_GAP_PX;
+    if (rightX + w <= clamp.x + clamp.w - 4) return { x: rightX, y: Math.max(4, hit.top) };
+    return { x: Math.max(4, hit.left - THOUGHT_GAP_PX - w), y: Math.max(4, hit.top) };
+  },
+
+  /** 從泡泡邊緣到頭頂畫三顆由大到小的圓圈（日漫想法泡泡的尾巴）；不吃點擊。 */
+  placeThoughtTrail() {
+    const m = this.chatMount;
+    const el = m ? m.el : document.querySelector('.dsh-pet-chat.is-thought');
+    if (!el || !this.hit) return;
+    if (!this.thoughtTrail) {
+      this.thoughtTrail = THOUGHT_DOTS.map(() => {
+        const d = document.createElement('div');
+        d.className = 'pet-thought-dot';
+        document.body.appendChild(d);
+        return d;
+      });
+    }
+    const b = el.getBoundingClientRect();
+    const hit = this.hit.getBoundingClientRect();
+    const hx = hit.left + hit.width / 2;
+    const hy = hit.top + 4;
+    // 起點：泡泡矩形上離頭頂最近的那一點
+    const sx = Math.max(b.left + 16, Math.min(hx, b.right - 16));
+    const sy = b.bottom <= hy ? b.bottom : Math.max(b.top + 16, Math.min(hy, b.bottom - 16));
+    const startX = b.bottom <= hy ? sx : hx < b.left ? b.left : hx > b.right ? b.right : sx;
+    THOUGHT_DOTS.forEach((dot, i) => {
+      const node = this.thoughtTrail[i];
+      node.style.width = node.style.height = dot.size + 'px';
+      node.style.left = startX + (hx - startX) * dot.t + 'px';
+      node.style.top = sy + (hy - sy) * dot.t + 'px';
+    });
+  },
+
+  removeThoughtTrail() {
+    if (!this.thoughtTrail) return;
+    for (const d of this.thoughtTrail) d.remove();
+    this.thoughtTrail = null;
+  },
+
   showChatFromMenu(image, encoded) {
     if (this.chatMount) {
       this.chatMount.close();
@@ -308,10 +371,8 @@ Object.assign(PetSprite.prototype, {
       petId: this.pet.id,
       baseUrl: BASE + '/chat',
       surface: 'desktop',
-      getAnchor: () => {
-        const hit = this.hit.getBoundingClientRect();
-        return { x: Math.max(4, hit.right + 6), y: Math.max(4, hit.top + 6) };
-      },
+      // 想法泡泡：優先浮在頭頂正上方（中間留一串小圓圈），不擋臉；頭頂放不下才退到側邊。
+      getAnchor: (size) => this.thoughtAnchor(size),
       // 拖拽落到宠物身上时直接带着图开弹窗
       ...(image ? { initialImage: image } : {}),
       // 截图快捷键：截到的帧是 base64，没有 File
@@ -320,12 +381,16 @@ Object.assign(PetSprite.prototype, {
       capture: () => this.captureEncoded(),
       // 弹窗同菜单：只允许在「窗口 ∩ 工作区」内显示，贴边时不被屏幕裁掉
       clamp: () => this.visibleClampRect(),
-      onPlace: () => this.syncInputRegions(),
+      onPlace: () => {
+        this.placeThoughtTrail();
+        this.syncInputRegions();
+      },
       onSent: () => {
         // 发送成功：回复已写进 S → 版本号变 → 挂着的长轮询立刻返回并弹气泡
         console.info('[dsh-pet] 对话已发送 pet=' + this.pet.id);
       },
       onClose: () => {
+        this.removeThoughtTrail();
         this.chatMount = null;
         this.chatOpen = false;
         window.__dshPetDebug.chatOpen = false;
@@ -333,6 +398,8 @@ Object.assign(PetSprite.prototype, {
         if (!this.menuOpen) this.setInteractive(false); // 无菜单时恢复命中区穿透
       },
     });
+    m.el.classList.add('is-thought');
+    this.placeThoughtTrail(); // 加了 class 後圓角與內距改變，再擺一次尾巴
     this.chatMount = m;
     this.chatOpen = true; // 穿透守卫：弹窗期间整窗保持可交互
     window.__dshPetDebug.chatOpen = true;
@@ -341,7 +408,7 @@ Object.assign(PetSprite.prototype, {
   },
 
   // 快捷键「按住 M 说话」的两端：按下时若没有弹窗就先开一个，再让它开录；松开只收尾、不关窗，
-  // 识别结果落进输入框等用户确认（不自动发送）。
+  // 识别结果落进输入框后自动发送（语音直发，见 shared/chat/dialog）。
   startHearChat() {
     if (!this.chatMount) this.showChatFromMenu();
     if (this.chatMount) this.chatMount.startHear();

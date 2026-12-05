@@ -30,6 +30,7 @@ import { ensureDshSpeechProvider } from './voice/builtin-dsh.ts';
 import { ensureEdgeProvider } from './voice/builtin-edge.ts';
 import { credentialRef } from '@deepseek-ai/dsh-credentials';
 import { createVoiceService } from './voice/speak.ts';
+import { pickFormVoice } from './voice/form-voice.ts';
 import { createHearService } from './voice/hear.ts';
 import { listChatMemoryProviders } from './chat-memory-provider.ts';
 import { TODO_FILE_NAME, TodoStore } from './todo/store.ts';
@@ -94,7 +95,40 @@ export function apply(ctx: any): void {
     const city = readAllConfig(configPaths).main?.environmentCity;
     return typeof city === 'string' && city.trim() !== '' ? city.trim() : undefined;
   });
-  const chatMemory = createChatMemory({ ctx, configPaths, log, memeDirsFor, playback, state, userRoot });
+  // 语音合成：缓存落 userRoot，失败只留日志，不打断宿主。
+  // 请求没带音色时用配置里的那个值——代码里没有第二份默认音色。
+  // 提前建好：对话 / 碎碎念要在写气泡前先把这句合成进缓存（字与声同时出）。
+  const voiceService = createVoiceService({
+    userRoot,
+    log,
+    configuredVoice: () => {
+      const name = readAllConfig(configPaths).main?.voiceName;
+      return typeof name === 'string' && name ? name : undefined;
+    },
+    // 变身期间换嗓子：当前宠物变身了，原音色那句改用 main.formVoiceName（见 ./voice/form-voice）。
+    // chatMemory / balancePoll 在下面才建，这里只在合成时才调用，那时都已就绪。
+    voiceOverride: (requested) => {
+      const main = readAllConfig(configPaths).main;
+      return pickFormVoice({
+        requested,
+        configured: typeof main?.voiceName === 'string' && main.voiceName ? main.voiceName : undefined,
+        transformed: chatMemory.petFormOf(balancePoll.resolveActivePetId()) !== undefined,
+        formVoice: main?.formVoiceName,
+      });
+    },
+  });
+  const chatMemory = createChatMemory({
+    ctx,
+    configPaths,
+    log,
+    memeDirsFor,
+    playback,
+    state,
+    userRoot,
+    prewarmVoice: async (text) => {
+      await voiceService.speak({ text });
+    },
+  });
   const { lastWhisperAt, publishWhisper, publishSleepTalk, chatWithPet, getActivePetId, setActivePetId } = chatMemory;
 
   const balancePoll = createBalancePoll({ ctx, configPaths, getActivePetId, log, state, standaloneAiBalance });
@@ -185,16 +219,7 @@ export function apply(ctx: any): void {
         force: opts?.fresh === true,
         ...(opts?.city === undefined ? {} : { city: opts.city }),
       }),
-    // 语音合成：缓存落 userRoot，失败只留日志，不打断宿主。
-    // 请求没带音色时用配置里的那个值——代码里没有第二份默认音色。
-    voice: createVoiceService({
-      userRoot,
-      log,
-      configuredVoice: () => {
-        const name = readAllConfig(configPaths).main?.voiceName;
-        return typeof name === 'string' && name ? name : undefined;
-      },
-    }),
+    voice: voiceService,
     // 语音识别：实现来自注册表；请求没带 provider 时用配置里的那个值，没有第二份默认
     speech: createHearService({
       configuredProvider: () => {

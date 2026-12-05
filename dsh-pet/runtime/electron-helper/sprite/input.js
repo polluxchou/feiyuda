@@ -245,6 +245,7 @@ Object.assign(PetSprite.prototype, {
       this.menuOpen ||
       this.chatOpen ||
       this.todoOpen ||
+      this.radialOpen ||
       this.balanceClickable() ||
       this.workClickable() ||
       this.whisperClickable()
@@ -291,7 +292,9 @@ Object.assign(PetSprite.prototype, {
     const rects = [];
     // 控件矩形 = 主进程允许接收点击的区域，矩形外继续穿透。可点的余额气泡悬在余量区，不登记就点不到。
     const controls = [
-      ...document.querySelectorAll('.dsh-pet-menu-column, .dsh-pet-chat, .dsh-pet-todo, .pet-bubble.is-clickable'),
+      ...document.querySelectorAll(
+        '.dsh-pet-menu-column, .dsh-pet-chat, .dsh-pet-todo, .pet-bubble.is-clickable, .pet-radial.is-open .pet-radial-btn',
+      ),
     ];
     for (const el of this.inputRegionElements) {
       if (!controls.includes(el)) {
@@ -339,11 +342,13 @@ Object.assign(PetSprite.prototype, {
     }
     // 拖拽中窗口逐帧跟随光标，指针相对窗口有帧级抖动——强制保持可交互，绝不翻转（翻转会断拖拽）
     if (this.dragState.active) {
+      this.hideRadial();
       this.setInteractive(true);
       return;
     }
     // 右键菜单/对话弹窗/待办面板开启：整窗保持可交互，关闭后恢复命中区判定
     if (this.menuOpen || this.chatOpen || this.todoOpen) {
+      this.hideRadial(); // 头顶半圈让位给已打开的浮层
       this.syncInputRegions(); // 级联菜单按悬停增减面板，及时更新占用区域
       this.setInteractive(true);
       this.setTip(false); // 菜单/弹窗期间提示让位，不跟浮层抢注意力
@@ -362,7 +367,13 @@ Object.assign(PetSprite.prototype, {
     // 光标存视口坐标（窗口原点 + 窗口内坐标）：窗口随宠物移动时贴光标不会漂。必须在 setTip 之前
     // 更新——setTip 变显隐时会立刻渲染一次，晚一步就会用上一次的光标摆位。
     if (inBody) this.tipCursor = { x: this.pos.x - this.winOffset.x + wx, y: this.pos.y - this.winOffset.y + wy };
-    this.setInteractive(inBody);
+    // 头顶半圈：身体上或按钮上就展开，两处都不在则延迟收起（见 sprite/radial.js）
+    const inRadial = this.radialHit(wx, wy);
+    this.radialHover = inRadial;
+    if (inBody || inRadial) this.showRadial();
+    else this.scheduleHideRadial();
+    if (this.radialOpen) this.syncInputRegions(); // 按钮矩形随宠物与动画变化，展开期间逐次对齐（内部按内容去重）
+    this.setInteractive(inBody || inRadial);
     // 悬浮提示与可交互判定同源（同一个 inBody）：进身体出现，离开收起
     this.setTip(inBody);
     // 跟随光标：位置依赖光标，每次移动都要重摆（setTip 只在显隐变化时渲染）

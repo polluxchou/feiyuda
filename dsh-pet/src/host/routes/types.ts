@@ -161,6 +161,11 @@ export interface PetRouteDeps {
   readonly orphanHistory: () => Promise<{ entry: string; petId: string; messages: number; lastTs: number }[]>;
   /** 清掉所有已删宠物的历史。 */
   readonly deleteOrphans: () => Promise<{ ok: true; pets: number; messages: number }>;
+  /** 对话语言存取：get 读内存，set 返回语言是否真的变了（先改内存再落盘）。 */
+  readonly petLanguages: {
+    readonly get: (petId: string) => 'zh' | 'en';
+    readonly set: (petId: string, language: 'zh' | 'en') => Promise<boolean>;
+  };
   /** 用户动画目录（按扩展名）。 */
   readonly userRootFor: (ext: string) => string;
   /** 包内动画目录（按扩展名）。 */

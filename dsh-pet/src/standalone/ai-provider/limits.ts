@@ -35,4 +35,6 @@ export const inputSchema = z.object({
   system: z.string().max(MAX_INPUT_CHARS).optional(),
   messages: z.array(messageSchema).min(1).max(64),
   signal: z.custom<AbortSignal>((value) => value instanceof AbortSignal).optional(),
+  /** 允许本次生成调用桌宠工具（只有对话会带；碎碎念等不带）。 */
+  petTools: z.boolean().optional(),
 });

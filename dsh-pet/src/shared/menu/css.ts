@@ -41,4 +41,14 @@ export const MENU_CSS = [
   // 右侧快捷键提示（菜单项 hint）：与 label 同一 flex 行，space-between 自动贴右
   '.dsh-pet-menu-hint{color:#9aa0a6;font-size:12px;flex:none;white-space:nowrap}',
   '.dsh-pet-menu-arrow{color:#9aa0a6;font-size:12px;flex:none}',
+  // 男孩子主题：桌面 Helper 在 <html> 上写 data-pet-theme="boy" 才生效，默认主题不受影响。
+  // 三色取自参考图：深灰紫 #57535e（面板底）、琥珀黄 #fcc255（高亮）、灰蓝 #858aa1（边框 / 次要字）。
+  'html[data-pet-theme="boy"] .dsh-pet-menu{color:#f4f2f7}',
+  'html[data-pet-theme="boy"] .dsh-pet-menu-column{background:rgba(87,83,94,.98);border-color:rgba(133,138,161,.55);',
+  'box-shadow:0 8px 28px rgba(30,28,38,.45);scrollbar-color:rgba(133,138,161,.7) transparent}',
+  'html[data-pet-theme="boy"] .dsh-pet-menu-column::-webkit-scrollbar-thumb{background:rgba(133,138,161,.55)}',
+  'html[data-pet-theme="boy"] .dsh-pet-menu-column::-webkit-scrollbar-thumb:hover{background:#fcc255}',
+  'html[data-pet-theme="boy"] .dsh-pet-menu-item:hover{background:rgba(252,194,85,.22);color:#fcc255}',
+  'html[data-pet-theme="boy"] .dsh-pet-menu-thumb{background:rgba(255,255,255,.1)}',
+  'html[data-pet-theme="boy"] .dsh-pet-menu-hint,html[data-pet-theme="boy"] .dsh-pet-menu-arrow{color:#a9aec4}',
 ].join('');

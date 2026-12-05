@@ -19,10 +19,16 @@ export interface LookupSource {
   readonly name: string;
   /** 这句话是否需要查它（关键词 / 正则，纯本地判断，不调模型，不增加延迟）。 */
   match(text: string): boolean;
-  /** 发起查询，返回给模型看的结果文本（已截断）。 */
-  fetch(query: string, signal: AbortSignal): Promise<string>;
+  /** 发起查询，返回给模型看的结果文本（已截断）；可顺带一张要显示给主人看的图（http(s) 地址）。 */
+  fetch(query: string, signal: AbortSignal): Promise<string | LookupOutcome>;
   /** 结果缓存多久（ms）：期间同一源再被问到直接用缓存。 */
   readonly ttlMs: number;
+}
+
+/** 查询结果：文本给模型看，image 是要随回复显示在气泡里的图（例如直播间截图）。 */
+export interface LookupOutcome {
+  readonly text: string;
+  readonly image?: string;
 }
 
 /** 配置里的一条查询源（main.lookups[]）。 */
@@ -168,6 +174,8 @@ export interface LookupJob {
   readonly startedAt: number;
   status: 'pending' | 'done' | 'failed';
   result?: string;
+  /** 随结果一起显示的图（http(s) 地址）。 */
+  image?: string;
   error?: string;
   finishedAt?: number;
   /** 查询期间已经用「接话 + 追问」顶过几轮。 */
@@ -182,6 +190,8 @@ export interface LookupPlan {
   /** 本轮状态，供日志与测试断言。 */
   readonly state: 'none' | 'answered' | 'bridging' | 'promised' | 'failed';
   readonly sourceId?: string;
+  /** 查到了且带图：本轮回复要连图一起显示。 */
+  readonly image?: string;
 }
 
 /** 查询桥接的可调参数。 */
@@ -215,7 +225,13 @@ export function resultInstruction(job: LookupJob): string {
   return (
     `\n\n[查询结果·${job.source.name}·数据时间 ${hhmm(job.finishedAt ?? Date.now())}]\n${job.result ?? ''}\n` +
     `主人原本问的是：「${job.question}」，期间你们聊到的补充条件也要考虑进去。` +
-    '根据这份结果直接回答，数字原样照抄、说清数据时间；结果里没有的就说没查到，不要编造。'
+    '用合作经纪人跟主人对接的口吻回答：先一句话说结论和它意味着什么（谁表现好、哪里要留意、下一步可以怎么做），' +
+    '再挑最关键的一两个数字佐证就够了；不要逐项念数据、不要列清单，' +
+    '不要提英文键名、ID、JSON、「字段」「指标名」这类后台说法，把它们换成人话（例如说「在线人数」而不是 viewer_count）。' +
+    '数字要准，可以口语化取整（例如 31,826 说成「三万二左右」），结果里没有的就说没查到，不要编造。' +
+    '要提时间就顺口带一句是几点的数据；日期和时刻必须成对照抄（例如「2026-12-04 16:37」不能说成「今天 16:37」），不要把不同来源的日期和时刻拼在一起；' +
+    '结果里提醒的口径（例如数据已过期、只是半自动采集）换成白话用半句话带上，别省掉。整段像聊天，两三句话以内，答完就停，不要再追问或问还要不要查别的。' +
+    '主人这句话如果是在说别的事（例如让你变身、变回、换语言），先照主人这句做（该写的标记照写），再顺带说结果。'
   );
 }
 
@@ -225,9 +241,9 @@ function bridgeInstruction(job: LookupJob, round: number, max: number): string {
   if (round <= max) {
     return (
       head +
-      '这一轮不要给任何具体数字或结论，也不要说「请稍等」「正在查询」这类空话；' +
-      '用一句自然的话接住主人，再问一个能让你把答案说得更准的追问（比如具体想看哪一个、更在意哪项指标、哪个时间段），' +
-      '如果主人这句已经是在回答你上一轮的追问，就先确认收到再换个角度问。整段保持简短口语。'
+      '这一轮不要给任何具体数字或结论。用一句自然的话接住主人、让他知道你在查；' +
+      '默认不要追问——只有主人这句话缺少必要信息、不问就没法查准时（比如没说是哪个账号、哪个时间段），才问一个最关键的问题；' +
+      '主人这句如果是在回答你上一轮的追问，确认收到就好，不要换个角度再问。整段一两句、简短口语。'
     );
   }
   return head + '已经追问过好几轮了，这一轮不要再追问：简短回应主人这句话，并说结果一到你会主动告诉他。';
@@ -244,7 +260,7 @@ export function createLookupTracker(options: LookupTrackerOptions = {}) {
   const log = options.log ?? (() => {});
   const jobs = new Map<string, LookupJob>();
   /** 结果缓存：源 id → 最近一次成功结果。 */
-  const cache = new Map<string, { result: string; finishedAt: number }>();
+  const cache = new Map<string, { result: string; image?: string; finishedAt: number }>();
   const pushTimers = new Map<string, ReturnType<typeof setTimeout>>();
   /** 进行中查询的完成信号（prepare 据此短暂等待）。 */
   const pending = new WeakMap<LookupJob, Promise<void>>();
@@ -283,17 +299,21 @@ export function createLookupTracker(options: LookupTrackerOptions = {}) {
     if (hit && at - hit.finishedAt <= source.ttlMs) {
       job.status = 'done';
       job.result = hit.result;
+      if (hit.image !== undefined) job.image = hit.image;
       job.finishedAt = hit.finishedAt;
       return job;
     }
     const controller = new AbortController();
     const settled = source
       .fetch(question, controller.signal)
-      .then((result) => {
+      .then((outcome) => {
+        const result = typeof outcome === 'string' ? outcome : outcome.text;
+        const image = typeof outcome === 'string' ? undefined : outcome.image;
         job.status = 'done';
         job.result = result;
+        if (image !== undefined) job.image = image;
         job.finishedAt = now();
-        cache.set(source.id, { result, finishedAt: job.finishedAt });
+        cache.set(source.id, { result, ...(image !== undefined ? { image } : {}), finishedAt: job.finishedAt });
         log('info', `[dsh-pet] 查询完成 pet=${petId} source=${source.id} ${job.finishedAt - job.startedAt}ms`);
       })
       .catch((e: unknown) => {
@@ -342,6 +362,7 @@ export function createLookupTracker(options: LookupTrackerOptions = {}) {
         instruction: resultInstruction(job),
         state: job.status === 'failed' ? 'failed' : 'answered',
         sourceId: job.source.id,
+        ...(job.status === 'done' && job.image !== undefined ? { image: job.image } : {}),
       };
     }
     job.bridged += 1;

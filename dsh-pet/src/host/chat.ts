@@ -207,6 +207,8 @@ async function generateWith(ctx: { llm?: unknown }, once: GenerateOnce): Promise
     sessionId: PET_CALL_IDENTITY,
     // 调用性质（见 llm-call.ts）：声明为辅助调用，代理据此不再按 system 指纹另开会话
     purpose: PET_CHAT_PURPOSE,
+    // 允许独立模式的模型调用桌宠工具（公会后台竞品问答等）；DSH 宿主忽略此字段
+    petTools: true,
     messages: [
       ...historyMessages,
       createUserMessage({

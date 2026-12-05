@@ -16,6 +16,7 @@ import { apply } from '../host/index.ts';
 import { defaultLog, setDefaultLogger } from '../host/log-file.ts';
 import { runCheck, packageVersion } from './check.ts';
 import { createStandaloneAi } from './ai-provider.ts';
+import { guildTools } from './guild/tools.ts';
 import { createRequestSecurity } from './request-security.ts';
 import { writeStandaloneRuntime } from './runtime-state.ts';
 import { createStandaloneContext, type RegisteredRoute, type StandaloneLogger } from './context.ts';
@@ -45,7 +46,8 @@ async function run(logger: StandaloneLogger, options: { port: number }): Promise
   // 用可替换的转发器解耦，让服务构造时只拿到「将来会是谁」。
   let forwardShutdown: (reason: string) => void = () => {};
   const portRef = { value: options.port };
-  const ai = createStandaloneAi(home, logger);
+  // 公会后台工具：登录态文件在才挂上（npm run guild:login 生成），每次生成时现取
+  const ai = createStandaloneAi(home, logger, { tools: () => guildTools(home) });
   const security = createRequestSecurity();
   const context = createStandaloneContext({
     port: () => portRef.value,

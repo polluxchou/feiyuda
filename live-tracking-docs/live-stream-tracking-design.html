@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>直播數據追蹤設計</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;600;700&family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: 規劃室的設計審查單，冷靜、可直接拿去決策
+   IDEA: 一塊釘在牆上的風險看板 + 一份裝訂好的審查文件
+   PICTURE: 22 條風險按區域排成的看板，色塊即優先級，點一下跳到該行
+   COLOUR and TYPE: stone 底、黑字、brick 標 P0、白色面板；Schibsted Grotesk + Noto Sans TC
+   LAYOUT: 表格主導；首屏是結論標題 + 風險看板，下面是可導覽的長文 */
+:root{color-scheme:light dark;
+--bg:light-dark(#e7e4df,#171513);--panel:light-dark(#fff,#211e1b);--ink:light-dark(#14120f,#ece8e2);
+--mute:light-dark(#5d5850,#a7a097);--rule:light-dark(#cfcac2,#3a352f);
+--p0:light-dark(#c8371e,#ff7a5c);--p1:light-dark(#8a5a00,#e8b04a);--p2:light-dark(#4d5a66,#9fb0bf);
+--p0bg:light-dark(#f8e1db,#3d1a12);--p1bg:light-dark(#f4ead2,#342812);--p2bg:light-dark(#e3e7ea,#232a31)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.65 "Schibsted Grotesk","Noto Sans TC",system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(28px,4vw,64px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+html{scroll-padding-top:72px}
+a{color:var(--p0)}
+h1{font-size:clamp(30px,4.4vw,48px);line-height:1.08;margin:0 0 14px;text-wrap:balance;font-weight:700;letter-spacing:-.01em}
+.lede{color:var(--mute);max-width:62ch;margin:0}
+.hero{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(20px,3vw,44px);align-items:start}
+.board{background:var(--panel);border:1px solid var(--rule);border-radius:6px;padding:18px}
+.board h4{margin:0 0 4px;font-size:13px;color:var(--mute);font-weight:600}
+.cols{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:12px}
+.col{display:flex;flex-direction:column;gap:6px}
+.chip{display:block;text-decoration:none;color:var(--ink);font-size:13px;line-height:1.35;padding:8px 9px;border-radius:4px;border-left:4px solid;min-height:44px;transition:transform .15s}
+.chip b{font-weight:700;margin-right:4px}
+.chip:hover,.chip:focus-visible{transform:translateX(2px);outline:2px solid var(--ink);outline-offset:1px}
+.chip.p0{background:var(--p0bg);border-color:var(--p0)}.chip.p1{background:var(--p1bg);border-color:var(--p1)}.chip.p2{background:var(--p2bg);border-color:var(--p2)}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:13px;color:var(--mute)}
+.legend span::before{content:"";display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px;background:var(--c)}
+nav.scroll{display:flex;gap:6px;overflow-x:auto;padding:10px max(5vw,16px);background:var(--panel);border-block:1px solid var(--rule)}
+@media(min-width:900px){nav.scroll{position:sticky;top:0;z-index:5}}
+nav.scroll a{flex:none;color:var(--ink);text-decoration:none;font-size:14px;padding:10px 12px;border-radius:4px}
+nav.scroll a:hover{background:var(--bg)}
+main{max-width:1000px;margin:0 auto}
+h2{font-size:28px;line-height:1.15;margin:56px 0 14px;padding-top:14px;border-top:2px solid var(--ink)}
+h3{font-size:19px;margin:30px 0 10px}
+p,li{max-width:72ch}
+.meta{color:var(--mute);font-size:14px;margin:0 0 4px}
+code{font-size:.9em;background:var(--panel);border:1px solid var(--rule);border-radius:3px;padding:0 4px;overflow-wrap:anywhere}
+.tw{overflow-x:auto;margin:14px 0;background:var(--panel);border:1px solid var(--rule);border-radius:6px}
+table{border-collapse:collapse;width:100%;font-size:14.5px}
+th{text-align:left;font-size:13px;color:var(--mute);font-weight:600;padding:10px 12px;border-bottom:2px solid var(--ink);white-space:nowrap}
+td{padding:10px 12px;border-bottom:1px solid var(--rule);vertical-align:top}
+tr:last-child td{border-bottom:0}
+table.risk td:first-child{font-weight:700;white-space:nowrap}
+table.risk td:nth-child(2){font-weight:600;min-width:9em}
+table.risk td:nth-child(5){min-width:18em}
+tr:target td{background:var(--p0bg)}
+.pr{display:inline-block;font-weight:700;font-size:13px;padding:2px 8px;border-radius:3px;color:#fff;white-space:nowrap}
+.pr.p0{background:var(--p0)}.pr.p1{background:var(--p1)}.pr.p2{background:var(--p2)}
+:root .pr{color:light-dark(#fff,#171513)}
+figure.dia{margin:16px 0;background:var(--panel);border:1px solid var(--rule);border-radius:6px;padding:16px;overflow-x:auto}
+pre.mermaid{margin:0;display:flex;justify-content:center;font-size:14px;color:var(--mute)}
+pre.mermaid svg{max-width:100%;height:auto}
+pre.flow{background:var(--panel);border:1px solid var(--rule);border-radius:6px;padding:14px;overflow-x:auto;font-size:13px;line-height:1.5}
+pre,.scroll{overflow-x:auto}.scroll a{flex:none}
+footer{color:var(--mute);font-size:13px;padding-bottom:48px}
+@media(max-width:900px){.hero{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.cols{grid-template-columns:repeat(2,minmax(0,1fr))}
+table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--rule)}.stack td{display:flow-root;border:0;padding:3px 12px;padding-inline-start:calc(8em + 12px);text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute)}.stack td:empty{display:none}table.risk td:nth-child(5),table.risk td:nth-child(2){min-width:0}}
+@media(prefers-reduced-motion:reduce){.chip{transition:none}}
+</style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script></head><body>
+<header class="band"><div class="wrap hero">
+ <div>
+  <p class="meta">設計文件 · 草案 v0.2 · 2026-12-05 · 臨時驗證版</p>
+  <h1>直播數據追蹤：骨架可行，最大的坑是「採集停了沒人知道」</h1>
+  <p class="lede">Mac mini 採集 → mcn.withflows 臨時表 → MacBook 大肥魚播報。兩機不直連、以後台為緩衝的方向是對的；22 條風險中有 10 條必須在開始驗證前處理，幾乎全在採集端與上傳。</p>
+ </div>
+ <div class="board" aria-label="風險看板">
+  <h4>風險看板 · 點一下跳到該條</h4>
+  <div class="legend"><span style="--c:var(--p0)">P0 驗證前必做</span><span style="--c:var(--p1)">P1 第一週</span><span style="--c:var(--p2)">P2 轉正前</span></div>
+  <div class="cols" id="cols"></div>
+ </div>
+</div></header>
+<nav class="scroll" aria-label="章節"><a href="#s0">先講結論</a><a href="#s1">目標與範圍</a><a href="#s2">整體架構</a><a href="#s3">Mac mini 採集流程</a><a href="#s4">MacBook 查詢與播報流程</a><a href="#s5">資料流與資料表草案</a><a href="#s6">元件職責</a><a href="#s7">設計風險清單</a><a href="#s8">之後可以加的東西（不在這次範圍）</a><a href="#s9">待 pollux 確認的問題</a><a href="#s10">參考來源</a><a href="#s11">介面契約</a><a href="#s12">分工與合作</a><a href="#appA">附錄 A：Mac mini</a><a href="#appB">附錄 B：MacBook</a></nav>
+<main class="band">
+<p class="meta">版本：草案 v0.1｜日期：2026-12-05｜狀態：臨時驗證版，待 pollux 確認</p>
+<p class="meta">讀者：pollux。這份文件寫給「要不要照這個方向做、先處理哪些坑」的決策用。</p>
+<p class="meta">角色：<strong>總覽 + 唯一的介面契約（<a href="#s11">§11</a>）</strong>。兩台機器的分工見 <a href="#appA">附錄 A（Mac mini 採集端）</a>、<a href="#appB">附錄 B（MacBook 播報端）</a>；合作方式見 <a href="#s12">§12</a>。</p>
+<h2 id="s0">0. 先講結論</h2>
+<p>這套東西的骨架沒問題：<strong>Mac mini 採集 → mcn.withflows 臨時表緩衝 → MacBook 查詢播報</strong>，兩台機器不直連，任何一端掛掉都不會拖垮另一端。真正的風險集中在採集端，排前五名的是：</p>
+<ol><li><strong>沒人知道採集停了</strong>（P0）。Mac mini 睡眠、斷網、登入過期、頁面改版，任何一個發生，後台只是「不再有新資料」，不會報錯。必須有心跳表 + 「資料過期」告警，而且告警不能只靠大肥魚（MacBook 關機時它也是啞的）。</li><li><strong>讓 agent 每輪讀頁面，貴又不穩</strong>（P0）。OpenClaw 的排程是「喚醒 agent」，每次都會跑模型。建議改成：固定腳本按 selector 讀 DOM，agent 只在腳本失敗時出場診斷。</li><li><strong>直播平台風控與帳號安全</strong>（P0）。用自動化瀏覽器、固定頻率登入讀頁，最可能的後果是帳號被限流或封禁。不要用 pollux 或公司主帳號，頻率加抖動，遇驗證碼就停下通知人，不嘗試繞過。</li><li><strong>上傳不冪等</strong>（P0）。重試、補傳、cron 重疊都會產生重複資料。每筆快照帶確定性的 <code>snapshot_id</code>，後台以唯一鍵去重。</li><li><strong>臨時表日後會變成「線上資料」</strong>（P1）。臨時版本最常見的結局是被人開始依賴。從第一天就獨立 schema、加 <code>tmp_</code> 前綴與到期日，並寫好遷移或下線路徑。</li></ol>
+<p>建議處理順序：<strong>先確認平台與欄位（待確認問題 Q1–Q4）→ 心跳與告警 → 固定腳本採集 + 冪等上傳 → 帳號隔離與頻率策略 → 截圖保留政策 → MacBook 播報</strong>。播報放最後，因為它是最不會出事、也最容易補的一段。</p>
+<h2 id="s1">1. 目標與範圍</h2>
+<h3>1.1 目標</h3>
+<ul><li>在<strong>不動線上資料鏈路</strong>的前提下，驗證「自動盯直播間 → 把開播數據即時推到 pollux 眼前」這件事值不值得正式做。</li><li>驗證期要回答的問題：資料採得到嗎？準嗎？多久會斷一次？大肥魚的提醒有沒有用、會不會太吵？</li></ul>
+<h3>1.2 範圍內</h3>
+<div class="tw"><table class=""><thead><tr><th>項目</th><th>說明</th></tr></thead><tbody><tr><td>採集</td><td>Mac mini 上定時開直播間頁面，讀開播狀態與核心數字（DOM 文字為主），按較低頻率截圖備查</td></tr><tr><td>上傳</td><td>寫入 mcn.withflows 後台的<strong>臨時資料表</strong></td></tr><tr><td>查詢與播報</td><td>MacBook 上 DSH + 大肥魚（dsh-pet 0.4.11）定時查後台，冒泡、念出來；對話裡可隨口問</td></tr><tr><td>監控</td><td>採集心跳、資料過期告警</td></tr></tbody></table></div>
+<h3>1.3 範圍外（刻意不做）</h3>
+<ul><li>和線上資料表的任何 join、外鍵、同步。</li><li>給 pollux 以外的人看的報表或 dashboard。</li><li>Telegram 推送（之後可在 Mac mini 的 OpenClaw 原生頻道接，見 §8）。</li><li>兩台 Mac 直連、DSH×OpenClaw 同機共存方案（dsh-openclaw-acp 等），本架構以後台為緩衝，不需要。</li></ul>
+<h2 id="s2">2. 整體架構</h2>
+<figure class="dia"><pre class="mermaid">flowchart LR
+  subgraph MINI["Mac mini（採集端，常開）"]
+    LA["launchd&lt;br/&gt;LaunchAgent"] --&gt; GW["OpenClaw Gateway&lt;br/&gt;127.0.0.1:18789 + token"]
+    GW --&gt; CRON["排程 Automations"]
+    CRON --&gt; COL["固定採集腳本&lt;br/&gt;selector 讀 DOM"]
+    COL --&gt; BR["專用 Chrome profile&lt;br/&gt;（openclaw profile）"]
+    COL -- 失敗/異常 --&gt; AG["OpenClaw agent&lt;br/&gt;例外診斷"]
+    COL --&gt; OB[("本地 outbox&lt;br/&gt;SQLite")]
+    COL --&gt; SS[("截圖目錄&lt;br/&gt;保留 N 天")]
+    OB --&gt; UP["上傳器&lt;br/&gt;重試 + 冪等鍵"]
+  end
+
+  PLAT[["直播平台&lt;br/&gt;（待確認）"]]
+  BR &lt;--&gt; PLAT
+
+  subgraph MCN["mcn.withflows 後台"]
+    ING["ingest API&lt;br/&gt;寫入專用 token"] --&gt; T[("tmp_live_* 臨時表&lt;br/&gt;獨立 schema")]
+    Q["query API&lt;br/&gt;唯讀 token"] --&gt; T
+    HB["心跳/過期檢查"] --&gt; T
+  end
+
+  UP -- HTTPS --&gt; ING
+
+  subgraph MBP["MacBook（pollux 主力機）"]
+    DSH["dsh web&lt;br/&gt;本機服務"] --&gt; PET["dsh-pet 外掛（大肥魚）&lt;br/&gt;/dsh-pet-7340 只聽 127.0.0.1"]
+    PET --&gt; SRC["自訂資料來源&lt;br/&gt;仿餘額自訂服務商"]
+  end
+
+  SRC -- HTTPS 輪詢 --&gt; Q
+  HB -. 告警 .-&gt; ALERT["告警出口&lt;br/&gt;（Email / Telegram，待定）"]
+  AG -. 告警 .-&gt; ALERT</pre></figure>
+<p><strong>設計原則</strong></p>
+<ol><li><strong>後台是唯一的接縫</strong>。Mac mini 只寫、MacBook 只讀，兩邊各持不同權限的 token。</li><li><strong>固定腳本做日常、agent 做例外</strong>。正常一輪不碰模型。</li><li><strong>先落本地再上傳</strong>。網路斷了資料先存 outbox，恢復後補傳。</li><li><strong>告警不依賴 MacBook</strong>。採集停了要有一條不經過大肥魚的通知路徑。</li></ol>
+<h2 id="s3">3. Mac mini 採集流程</h2>
+<figure class="dia"><pre class="mermaid">flowchart TD
+  A["排程觸發（例：每 2 分鐘 ± 隨機 20 秒）"] --&gt; B{"上一輪還在跑？&lt;br/&gt;檔案鎖"}
+  B -- 是 --&gt; B1["跳過本輪，記一筆 skipped"] --&gt; Z
+  B -- 否 --&gt; C["寫心跳 started"]
+  C --&gt; D["打開/重整直播間頁面&lt;br/&gt;專用 profile"]
+  D --&gt; E{"登入有效？&lt;br/&gt;無驗證碼？"}
+  E -- 否 --&gt; E1["截圖 + 停止該房間採集&lt;br/&gt;告警：需要人工處理"] --&gt; Z
+  E -- 是 --&gt; F["按 selector 讀 DOM&lt;br/&gt;開播狀態、在線人數、標題…"]
+  F --&gt; G{"schema 驗證通過？&lt;br/&gt;欄位齊、數字合理"}
+  G -- 否 --&gt; G1["截圖 + 存 HTML 片段&lt;br/&gt;交 agent 診斷（限次）"] --&gt; G2{"agent 給出可信值？"}
+  G2 -- 否 --&gt; E1
+  G2 -- 是 --&gt; H
+  G -- 是 --&gt; H["組快照 + snapshot_id&lt;br/&gt;寫入本地 outbox"]
+  H --&gt; I{"到截圖週期？&lt;br/&gt;或狀態變化？"}
+  I -- 是 --&gt; I1["截圖存檔（壓縮）"] --&gt; J
+  I -- 否 --&gt; J["上傳器送出未上傳批次"]
+  J --&gt; K{"HTTP 2xx 或 409 重複？"}
+  K -- 是 --&gt; K1["標記已上傳"] --&gt; L
+  K -- 否 --&gt; K2["指數退避，留在 outbox"] --&gt; L
+  L["寫心跳 finished + 本輪統計"] --&gt; Z["結束"]</pre></figure>
+<p>要點：</p>
+<ul><li><strong>固定腳本</strong>可以用 Playwright 掛在 OpenClaw 的專用瀏覽器 profile 上，也可以由 launchd 直接排程（見風險 R4 的說明）。</li><li><strong>狀態變化觸發截圖</strong>：開播、下播、人數暴漲暴跌時補拍一張，比固定頻率更有用、量也更小。</li><li><strong>agent 診斷限次</strong>：同一個錯誤 1 小時內最多叫 agent 一次，避免頁面改版時每輪都燒模型。</li></ul>
+<h2 id="s4">4. MacBook 查詢與播報流程</h2>
+<figure class="dia"><pre class="mermaid">sequenceDiagram
+  participant T as dsh-pet 定時器&lt;br/&gt;（eventsRefreshSec）
+  participant S as 自訂資料來源
+  participant Q as mcn query API
+  participant P as 大肥魚（氣泡/語音）
+  participant U as pollux
+
+  T-&gt;&gt;S: 到點（例：每 5 分鐘）
+  S-&gt;&gt;Q: GET /tmp/live/summary?since=上次游標
+  Q--&gt;&gt;S: 房間清單 + 最新快照 + 採集心跳時間
+  alt 採集心跳超過 10 分鐘沒更新
+    S-&gt;&gt;P: 氣泡「Mac mini 那邊好像停了，最後一筆 14:32」
+  else 有值得說的變化（開播/下播/跨閾值）
+    S-&gt;&gt;P: 氣泡 + 念出來（speak）
+  else 沒變化
+    S--&gt;&gt;T: 安靜，不冒泡
+  end
+  U-&gt;&gt;P: 在 DSH 對話問「現在誰在播？」
+  P-&gt;&gt;Q: 同一個 query API
+  Q--&gt;&gt;P: 最新快照
+  P--&gt;&gt;U: 回答（附資料時間）</pre></figure>
+<p>要點：</p>
+<ul><li><strong>只在「有變化」時說話</strong>。大肥魚的價值是不打擾的主動提醒，不是每 5 分鐘報一次數。</li><li><strong>每句播報都帶資料時間</strong>（「14:32 的數字」），避免把過期資料當即時。</li><li>dsh-pet 的餘額功能是「按用量百分比分六檔播動畫」，這個語意不適合直播數據，自訂資料來源只借它的「定時取數 + 氣泡」機制，不借檔位動畫。若要從外部腳本推送，則走 <code>POST /dsh-pet-7340/broadcast</code>，該接口需先取占用鎖（<code>/lock</code>）。</li></ul>
+<h2 id="s5">5. 資料流與資料表草案</h2>
+<h3>5.1 資料流</h3>
+<pre class="flow"><code>直播頁 DOM ──(selector)──► 快照 JSON ──► Mac mini outbox(SQLite) ──HTTPS──► tmp_live_snapshot
+                                                                         ├─► tmp_collector_heartbeat
+                                                                         └─► tmp_ingest_batch
+MacBook ◄──HTTPS(唯讀)── query API ◄── 以上三表
+截圖 ──► Mac mini 本機磁碟（預設不上傳，只上傳檔名與雜湊）</code></pre>
+<h3>5.2 資料表（全部放在獨立 schema，例如 <code>tmp_live</code>，表名帶 <code>tmp_</code> 前綴）</h3>
+<p><strong>tmp_live_room</strong>：要盯的直播間（白名單）</p>
+<div class="tw"><table class=""><thead><tr><th>欄位</th><th>型別</th><th>說明</th></tr></thead><tbody><tr><td>room_id</td><td>text PK</td><td>平台 + 房間號，例 <code>douyin:123456</code></td></tr><tr><td>platform</td><td>text</td><td>平台代碼</td></tr><tr><td>display_name</td><td>text</td><td>顯示名稱</td></tr><tr><td>enabled</td><td>bool</td><td>是否採集</td></tr><tr><td>interval_sec</td><td>int</td><td>採集間隔</td></tr><tr><td>created_at</td><td>timestamptz</td><td></td></tr></tbody></table></div>
+<p><strong>tmp_live_snapshot</strong>：每次採集一筆</p>
+<div class="tw"><table class=""><thead><tr><th>欄位</th><th>型別</th><th>說明</th></tr></thead><tbody><tr><td>snapshot_id</td><td>text PK</td><td><code>sha256(room_id + captured_at 取整到採集間隔)</code>，確定性，重送同值</td></tr><tr><td>room_id</td><td>text</td><td></td></tr><tr><td>captured_at</td><td>timestamptz</td><td><strong>UTC</strong>，Mac mini 本機時間（NTP 同步）</td></tr><tr><td>received_at</td><td>timestamptz</td><td>後台收到時間，由伺服器填</td></tr><tr><td>is_live</td><td>bool</td><td>是否開播</td></tr><tr><td>title</td><td>text</td><td>直播標題</td></tr><tr><td>viewer_count</td><td>int null</td><td>在線人數；讀不到填 null，不填 0</td></tr><tr><td>like_count / gift_value</td><td>…</td><td>視平台而定（待確認 Q2）</td></tr><tr><td>raw</td><td>jsonb</td><td>原始讀到的文字，供日後校對</td></tr><tr><td>source</td><td>text</td><td><code>script</code> / <code>agent</code>（agent 修補的要標出來）</td></tr><tr><td>collector_version</td><td>text</td><td>腳本版本，改版排錯用</td></tr><tr><td>screenshot_ref</td><td>text null</td><td>截圖檔名 + 雜湊</td></tr></tbody></table></div>
+<p>唯一鍵：<code>snapshot_id</code>；索引：<code>(room_id, captured_at desc)</code>。</p>
+<p><strong>tmp_collector_heartbeat</strong>：採集端每輪寫一筆（或 upsert 最新一筆）</p>
+<div class="tw"><table class=""><thead><tr><th>欄位</th><th>型別</th><th>說明</th></tr></thead><tbody><tr><td>collector_id</td><td>text</td><td><code>mac-mini-01</code></td></tr><tr><td>at</td><td>timestamptz</td><td></td></tr><tr><td>phase</td><td>text</td><td>started / finished / skipped / blocked</td></tr><tr><td>ok_rooms / failed_rooms</td><td>int</td><td></td></tr><tr><td>last_error</td><td>text null</td><td></td></tr><tr><td>outbox_backlog</td><td>int</td><td>未上傳筆數，網路問題的早期訊號</td></tr></tbody></table></div>
+<p><strong>tmp_ingest_batch</strong>：每次上傳一批，用於冪等與對帳</p>
+<div class="tw"><table class=""><thead><tr><th>欄位</th><th>型別</th><th>說明</th></tr></thead><tbody><tr><td>batch_id</td><td>text PK</td><td>客戶端產生的 UUID，作為 <code>Idempotency-Key</code></td></tr><tr><td>collector_id</td><td>text</td><td></td></tr><tr><td>count</td><td>int</td><td></td></tr><tr><td>accepted / duplicated</td><td>int</td><td></td></tr><tr><td>received_at</td><td>timestamptz</td><td></td></tr></tbody></table></div>
+<p><strong>資料保留</strong>：快照預設保留 30 天、心跳 7 天，到期自動刪除；整個 schema 設一個「驗證結束日」，到期前決定轉正或下線。</p>
+<h2 id="s6">6. 元件職責</h2>
+<div class="tw"><table class="stack"><thead><tr><th>元件</th><th>位置</th><th>做什麼</th><th>不做什麼</th></tr></thead><tbody><tr><td>launchd LaunchAgent</td><td>Mac mini</td><td>開機自啟 OpenClaw Gateway；崩潰重啟</td><td>不負責業務邏輯</td></tr><tr><td>OpenClaw Gateway</td><td>Mac mini</td><td>排程、瀏覽器控制、例外時喚 agent、（之後）Telegram 頻道</td><td>不在每輪正常採集時跑模型</td></tr><tr><td>固定採集腳本</td><td>Mac mini</td><td>開頁、讀 selector、驗 schema、寫 outbox、截圖</td><td>不嘗試破解驗證碼或風控</td></tr><tr><td>上傳器</td><td>Mac mini</td><td>批次上傳、重試、冪等</td><td>不刪 outbox 裡未確認的資料</td></tr><tr><td>ingest API</td><td>mcn.withflows</td><td>驗 token、去重、寫臨時表</td><td>不寫任何線上表</td></tr><tr><td>query API</td><td>mcn.withflows</td><td>唯讀查詢摘要、心跳</td><td>不提供寫入</td></tr><tr><td>過期檢查</td><td>mcn.withflows</td><td>心跳超時就告警</td><td>—</td></tr><tr><td>DSH（dsh web）</td><td>MacBook</td><td>承載 dsh-pet、提供會話與模型</td><td>不碰採集</td></tr><tr><td>dsh-pet（大肥魚）</td><td>MacBook</td><td>定時查、只在有變化時冒泡/念、對話裡回答</td><td>不是唯一告警出口</td></tr></tbody></table></div>
+<h2 id="s7">7. 設計風險清單</h2>
+<p>優先級：<strong>P0</strong> = 開始驗證前必做；<strong>P1</strong> = 驗證第一週內處理；<strong>P2</strong> = 轉正前處理。</p>
+<h3>A. 採集端（Mac mini）</h3>
+<div class="tw"><table class="stack risk"><thead><tr><th>#</th><th>風險</th><th>觸發情境</th><th>影響</th><th>緩解方式</th><th>優先級</th></tr></thead><tbody><tr id="R1"><td>R1</td><td>Mac mini 睡眠或斷電</td><td>macOS 預設閒置睡眠；停電；系統更新後重開機卡在登入畫面</td><td>採集整段中斷，後台只是沒有新資料、不報錯</td><td><code>sudo pmset -a sleep 0 disksleep 0</code>、開「停電後自動開機」；開啟自動登入專用帳號（或用 LaunchAgent 前確保使用者已登入）；OpenClaw 以 <code>openclaw gateway install</code> 裝成 LaunchAgent；關閉自動安裝系統更新，改手動</td><td><span class="pr p0">P0</span></td></tr><tr id="R2"><td>R2</td><td>斷網或 DNS 異常</td><td>家用/辦公網路斷線、路由器重開</td><td>頁面讀不到或上傳失敗</td><td>本地 outbox 先存、恢復後補傳；心跳帶 <code>outbox_backlog</code>，積壓超過閾值即告警</td><td><span class="pr p0">P0</span></td></tr><tr id="R3"><td>R3</td><td>瀏覽器崩潰或記憶體洩漏</td><td>Chrome 長時間開著幾十個直播頁，影片解碼吃滿記憶體</td><td>讀取卡死、整機變慢，連帶 Gateway 不穩</td><td>每輪開頁讀完就關，不常駐分頁；能關掉影片就關（靜音、暫停 video 元素）；每天定時重啟瀏覽器；單輪加總超時（例 90 秒）強制結束</td><td><span class="pr p1">P1</span></td></tr><tr id="R4"><td>R4</td><td>agent 每輪讀頁：模型成本與結果不穩</td><td>OpenClaw 的排程會「喚醒 agent」，每次都是一次模型呼叫；同一頁面模型可能讀錯欄位、四捨五入、幻覺出數字</td><td>每月成本隨房間數 × 頻率線性上升（10 房 × 每 2 分鐘 ≈ 每天 7,200 次呼叫）；數字不可重現、無法對帳</td><td>日常採集用固定 selector 腳本，輸出可驗證；agent 只在 schema 驗證失敗時出場，限次（同錯誤每小時一次），結果標 <code>source=agent</code>；若 OpenClaw 排程無法不經模型直接跑腳本，日常採集改由 launchd/cron 直接跑腳本，OpenClaw 只負責例外與通知（需查 <code>/automation/cron-jobs</code> 確認）</td><td><span class="pr p0">P0</span></td></tr><tr id="R5"><td>R5</td><td>頁面改版導致 DOM 讀取失效</td><td>平台改 class 名、改版、A/B 測試、不同房間版型不同</td><td>欄位讀成空或讀錯（例如把點讚數當人數），而且「錯得很安靜」</td><td>selector 優先用語意穩定的屬性（<code>data-*</code>、aria label、文字錨點），不用自動生成的 class；schema 驗證（數字範圍、必填欄位、和上一筆的變化幅度）；失敗就截圖 + 存 HTML 片段；<code>collector_version</code> 記版本；平台若有官方或開放 API，優先用 API</td><td><span class="pr p0">P0</span></td></tr><tr id="R6"><td>R6</td><td>登入過期</td><td>Cookie 過期、平台強制重新登入、異地登入提醒</td><td>讀到的是未登入頁面，數字缺失或被遮蔽</td><td>每輪先檢查「已登入」標記；失效就停該平台採集並告警，<strong>不自動輸入密碼</strong>；由人用 OpenClaw 的「Take control」或手動登入一次；記錄每次登入失效時間，估算續期週期</td><td><span class="pr p0">P0</span></td></tr><tr id="R7"><td>R7</td><td>直播平台風控、反爬、帳號安全</td><td>固定頻率、同一 IP、自動化瀏覽器指紋、高頻重整</td><td>帳號被限流、要求驗證、封禁；若用的是主播或公司主帳號，損失遠大於這個驗證專案</td><td>用<strong>專門建立的低權限觀看帳號</strong>，不用 pollux 個人或 MCN 營運帳號；能不登入就不登入；頻率按需要定（開播狀態每 2–5 分鐘足夠），加隨機抖動；遇驗證碼立即停止並通知人，<strong>不嘗試繞過</strong>；先讀平台服務條款，確認自動化讀取是否被禁止（待確認 Q1）</td><td><span class="pr p0">P0</span></td></tr><tr id="R8"><td>R8</td><td>截圖存量與隱私</td><td>每房每分鐘一張 PNG；畫面含觀眾暱稱、彈幕、頭像</td><td>磁碟幾週內塞滿（1 張 ≈ 300 KB，10 房 × 每分鐘 ≈ 每天 4 GB）；截圖含第三方個資，若上傳或外流有合規問題</td><td>預設只在「狀態變化或讀取失敗」時截圖，另加每 30 分鐘一張；轉 WebP/JPEG 壓縮、縮到 1280 寬；本機保留 7 天自動刪；預設<strong>不上傳截圖</strong>，只上傳檔名與雜湊；必要時對彈幕區打碼；截圖目錄權限 700</td><td><span class="pr p1">P1</span></td></tr><tr id="R9"><td>R9</td><td>排程重疊與時間漂移</td><td>某輪跑超過間隔、機器喚醒後補跑多輪</td><td>同一房間同時兩個分頁、重複資料、資源暴增</td><td>檔案鎖防重入；錯過的輪次直接跳過不補；單輪超時上限</td><td><span class="pr p1">P1</span></td></tr><tr id="R10"><td>R10</td><td>OpenClaw 憑據與 API key 保存</td><td>模型 API key、mcn ingest token、平台帳號 cookie 都在 Mac mini 上；OpenClaw 文件提到 <code>~/.openclaw/openclaw.json</code> 可能含 token、transcript 與 log 可能以明文含秘密</td><td>Mac mini 被他人碰到或備份外流，所有憑據一起洩漏</td><td><code>~/.openclaw</code> 權限 700、<code>openclaw.json</code> 600；跑 <code>openclaw security audit</code>；mcn token 只給 ingest 寫入權限、限 IP（若後台支援）、可隨時撤銷；模型 key 設月度上限；Mac mini 開 FileVault；不要把 <code>~/.openclaw</code> 放進 iCloud/Time Machine 以外的同步盤；Gateway 維持 loopback + token，不對外</td><td><span class="pr p0">P0</span></td></tr></tbody></table></div>
+<h3>B. 傳輸與後台（mcn.withflows）</h3>
+<div class="tw"><table class="stack risk"><thead><tr><th>#</th><th>風險</th><th>觸發情境</th><th>影響</th><th>緩解方式</th><th>優先級</th></tr></thead><tbody><tr id="R11"><td>R11</td><td>上傳鑑權</td><td>後台還沒有 API（待確認 Q3），臨時用帳密登入後台模擬表單，或共用一個萬用 token</td><td>帳密存在 Mac mini 上、權限過大；表單改版就壞</td><td>請後台開一支專用 ingest API + 專用 token（只寫 <code>tmp_live</code> schema）；寫入與查詢分兩個 token；token 有效期與撤銷方式寫清楚</td><td><span class="pr p0">P0</span></td></tr><tr id="R12"><td>R12</td><td>重試、冪等、去重</td><td>上傳逾時但其實已寫入；斷網後批次補傳；腳本重跑</td><td>重複快照，統計灌水</td><td>確定性 <code>snapshot_id</code> 作唯一鍵，後台 <code>ON CONFLICT DO NOTHING</code>；批次帶 <code>Idempotency-Key</code>；重複回 409 或 200 + duplicated 計數，客戶端都視為成功；指數退避 + 上限，超過上限留在 outbox 等下一輪</td><td><span class="pr p0">P0</span></td></tr><tr id="R13"><td>R13</td><td>時鐘與時區</td><td>Mac mini 時鐘漂移；後台用伺服器時間；顯示時混用 UTC 與台北時間</td><td>「幾點開播」對不上，跨日統計錯一天</td><td>一律存 UTC（<code>timestamptz</code>），同時存 <code>captured_at</code>（採集端）與 <code>received_at</code>（後台）；兩者差超過 2 分鐘就記警告；只在顯示層轉當地時區（待確認 Q6）；Mac mini 開 NTP 自動校時</td><td><span class="pr p1">P1</span></td></tr><tr id="R14"><td>R14</td><td>臨時表與線上資料的隔離</td><td>後來有人為了方便直接 join 線上主播表；或臨時表建在線上同一個 schema</td><td>臨時資料滲入正式報表；臨時表的寫入壓力或錯誤影響線上</td><td>獨立 schema（或獨立資料庫）、<code>tmp_</code> 前綴、表註解寫明「驗證用、到期日」；ingest token 無權碰其他 schema；不建任何指向線上表的外鍵；房間用平台原生 ID，不用線上主播 ID</td><td><span class="pr p1">P1</span></td></tr><tr id="R15"><td>R15</td><td>之後的遷移路徑不清</td><td>驗證成功後想轉正，發現欄位命名、時區、ID 和線上不一致；或驗證失敗但表一直沒刪</td><td>轉正要重做；或殭屍表長期存在</td><td>現在就定下「驗證結束日」；轉正時：以 <code>raw</code> 欄位重新解析、用對照表把平台房間 ID 映射到線上主播 ID、一次性回填；不轉正則整個 schema drop；遷移腳本與下線腳本都放 repo</td><td><span class="pr p2">P2</span></td></tr></tbody></table></div>
+<h3>C. 查詢與播報端（MacBook）</h3>
+<div class="tw"><table class="stack risk"><thead><tr><th>#</th><th>風險</th><th>觸發情境</th><th>影響</th><th>緩解方式</th><th>優先級</th></tr></thead><tbody><tr id="R16"><td>R16</td><td>MacBook 關機時的播報缺口</td><td>下班闔上蓋子、關掉 <code>dsh web</code>、出差</td><td>這段時間的開播事件沒人知道；採集端不受影響，但「提醒」價值歸零</td><td>接受這個缺口，但明確定義：大肥魚是「在電腦前時的提醒」，不是告警系統；重開後做一次「錯過摘要」（自上次查詢游標以來的開播/下播）；真正要即時的事件走 Mac mini 端 Telegram（見 §8）</td><td><span class="pr p1">P1</span></td></tr><tr id="R17"><td>R17</td><td>dsh-pet HTTP 接口只聽 127.0.0.1 且無鑑權</td><td>本機任何程序（瀏覽器擴充、npm 腳本、惡意套件）都能呼叫 <code>/dsh-pet-7340/*</code>；有人為了手機看而把埠轉發出去</td><td>偽造播報（例如假裝「某主播下播了」）、讀走對話記憶、改設定；轉發到外網則等於公開</td><td>絕不做埠轉發或反向代理；把「播報內容」當提示，不當事實（重要決策回後台看）；mcn query token 存在 dsh-pet 自訂來源設定裡時，用唯讀 token，洩漏損失有限；DSH 的設定檔權限 600</td><td><span class="pr p1">P1</span></td></tr><tr id="R18"><td>R18</td><td>播報太吵或資料過期仍播報</td><td>每 5 分鐘報一次人數；後台查得到但資料是一小時前的</td><td>pollux 開始關靜音，提醒失效；或依據舊資料做判斷</td><td>只在變化時說（開播/下播/跨閾值）；同一房間同一事件冷卻 30 分鐘；每句帶資料時間；超過 10 分鐘的資料改說「採集停了」而不是報數</td><td><span class="pr p1">P1</span></td></tr><tr id="R19"><td>R19</td><td>借用餘額機制的語意不合</td><td>用「自訂服務商」接資料，餘額的六檔動畫是按「用了百分之幾」推</td><td>開播數據觸發「分文不剩」之類動畫，意思錯亂</td><td>自訂資料來源只用取數與氣泡；動畫用 <code>/anim</code> 點播或關閉該寵物的餘額動畫；或改走外部腳本 + <code>/lock</code> + <code>/broadcast</code></td><td><span class="pr p2">P2</span></td></tr></tbody></table></div>
+<h3>D. 全局</h3>
+<div class="tw"><table class="stack risk"><thead><tr><th>#</th><th>風險</th><th>觸發情境</th><th>影響</th><th>緩解方式</th><th>優先級</th></tr></thead><tbody><tr id="R20"><td>R20</td><td>監控與告警缺位：誰發現採集停了</td><td>以上任何採集端故障</td><td>停了好幾天才發現，驗證期資料出現大洞，結論不可信</td><td>後台跑過期檢查：任一啟用房間在開播時段超過 10 分鐘無快照、或心跳超過 10 分鐘未更新 → 告警；告警出口<strong>不經 MacBook</strong>（Email 或 Telegram）；每天固定一則「昨日採集健康度」摘要（成功率、斷線時段、agent 介入次數）；OpenClaw hook 可用 <code>cron_changed</code>、<code>gateway_stop</code> 等事件做輔助通知</td><td><span class="pr p0">P0</span></td></tr><tr id="R21"><td>R21</td><td>DSH 與 OpenClaw 版本快速迭代</td><td>DSH 是 <code>0.2.2-rc.5</code> 預覽版；OpenClaw 月更（例：<code>v2026.7.2-beta.4</code> 才移除 hot/restart 重載模式）；Node 版本要求跟著變</td><td>一次升級讓外掛 API、排程設定、瀏覽器整合壞掉，而且常在沒人注意時（自動更新）</td><td>鎖版本：npm 固定精確版號、OpenClaw 用 stable channel 並關自動更新；升級前看 changelog、先在 MacBook 試；記錄目前可用的版本組合（OpenClaw / Node / Chrome / DSH / dsh-pet）；採集腳本不依賴 OpenClaw 內部 API，只依賴瀏覽器，降低耦合</td><td><span class="pr p1">P1</span></td></tr><tr id="R22"><td>R22</td><td>一人維運</td><td>只有 pollux 懂這套東西</td><td>pollux 休假時壞了沒人修</td><td>這份文件 + 一頁 runbook（怎麼重啟、怎麼重新登入、怎麼看心跳）；驗證期本來就可以接受停擺，但要有人知道「停了」</td><td><span class="pr p2">P2</span></td></tr></tbody></table></div>
+<h2 id="s8">8. 之後可以加的東西（不在這次範圍）</h2>
+<ul><li><strong>Telegram</strong>：在 Mac mini 的 OpenClaw 原生 Telegram 頻道，DM 策略設為 allowlist，只允許 pollux；採集端告警與重大開播事件直接推手機，補 MacBook 關機的缺口。</li><li><strong>多台採集</strong>：第二台機器做備援時，<code>snapshot_id</code> 的確定性設計已能自動去重。</li><li><strong>改用官方 API</strong>：若平台有開放 API，採集端整段可以換掉，後台與 MacBook 不受影響。</li></ul>
+<h2 id="s9">9. 待 pollux 確認的問題</h2>
+<div class="tw"><table class=""><thead><tr><th>#</th><th>問題</th><th>為什麼重要</th></tr></thead><tbody><tr><td>Q1</td><td>盯的是哪個（些）直播平台？服務條款是否允許自動化讀取？</td><td>決定風控強度、是否需要登入、selector 怎麼寫</td></tr><tr><td>Q2</td><td>要哪些欄位？（開播狀態、標題、在線人數、點讚、禮物、商品…）</td><td>決定表結構與讀取難度；有些欄位只有主播後台看得到</td></tr><tr><td>Q3</td><td>mcn.withflows 後台現在有沒有可寫入的 API？誰能開 token 與 schema？</td><td>沒有 API 就得先做，否則採集端只能模擬登入表單（R11）</td></tr><tr><td>Q4</td><td>要盯幾個直播間？頻率多少才夠？</td><td>決定成本、風控壓力、截圖量</td></tr><tr><td>Q5</td><td>採集用哪個帳號？能否開一個專用觀看帳號？</td><td>R7 帳號安全</td></tr><tr><td>Q6</td><td>時間顯示用哪個時區？（預設 Asia/Taipei）</td><td>R13</td></tr><tr><td>Q7</td><td>採集停了，希望用什麼方式被通知？（Email / Telegram / 其他）</td><td>R20 告警出口</td></tr><tr><td>Q8</td><td>驗證期多長？到期怎麼判斷成功？</td><td>R15 遷移與下線</td></tr><tr><td>Q9</td><td>截圖是否需要上傳後台？是否涉及觀眾個資需要打碼？</td><td>R8</td></tr></tbody></table></div>
+<h2 id="s10">10. 參考來源</h2>
+<ul><li>OpenClaw Gateway（LaunchAgent、預設 loopback:18789、token 鑑權）：<a href="https://docs.openclaw.ai/gateway">https://docs.openclaw.ai/gateway</a></li><li>OpenClaw 排程 Automations（排程會喚醒 agent）：<a href="https://docs.openclaw.ai/automation">https://docs.openclaw.ai/automation</a></li><li>OpenClaw 瀏覽器工具（專用 profile、截圖、Take control 處理登入）：<a href="https://docs.openclaw.ai/tools/browser">https://docs.openclaw.ai/tools/browser</a></li><li>OpenClaw 外掛 hooks（<code>cron_changed</code>、<code>gateway_stop</code>、<code>after_tool_call</code> 等）：<a href="https://docs.openclaw.ai/plugins/hooks/reference">https://docs.openclaw.ai/plugins/hooks/reference</a></li><li>OpenClaw 憑據存放與安全建議（<code>~/.openclaw</code> 權限、<code>openclaw security audit</code>）：<a href="https://docs.openclaw.ai/gateway/security/secrets-and-storage">https://docs.openclaw.ai/gateway/security/secrets-and-storage</a></li><li>OpenClaw Telegram 頻道（DM 預設 pairing、可設 allowlist）：<a href="https://docs.openclaw.ai/channels/telegram">https://docs.openclaw.ai/channels/telegram</a></li><li>OpenClaw 安裝需求（Node 24.16+ 或 26.1+）：<a href="https://docs.openclaw.ai/install">https://docs.openclaw.ai/install</a></li><li>dsh-pet 對外接口（<code>/dsh-pet-7340</code>、只聽 127.0.0.1、無鑑權、<code>/lock</code>、<code>/broadcast</code>）：<code>dsh-pet/API.md</code>、<code>dsh-pet/openapi.yaml</code></li><li>dsh-pet 餘額與自訂服務商、刷新週期 <code>eventsRefreshSec.balance</code>：<code>dsh-pet/FEATURES.md</code>、<code>dsh-pet/CONFIG.md</code></li></ul>
+<p>尚未查證：OpenClaw 排程能否不經模型直接執行腳本（<code>/automation/cron-jobs</code>）、Telegram <code>dmPolicy</code> 各選項的精確定義（<code>/channels/telegram/access-control</code>）。</p>
+<h2 id="s11">11. 介面契約（兩端共用，唯一來源）</h2>
+<p class="meta">契約版本：<strong>v0.1 草案</strong>（2026-12-05）。後台 API 還不存在（Q3），以下路徑與欄位是兩端先對齊用的提案；後台實作時若要改，照 §12.3 的流程更新版本號。</p><p class="meta">兩份分工文件都<strong>引用這一節，不另外抄寫</strong>。</p>
+<h3>11.1 共通規則</h3>
+<ul><li>傳輸：HTTPS + JSON（UTF-8）。鑑權：<code>Authorization: Bearer &lt;token&gt;</code>。寫入和查詢用<strong>兩個不同的 token</strong>。</li><li>時間：一律 ISO 8601 的 <strong>UTC</strong>（例 <code>2026-12-05T03:10:00Z</code>），只在顯示時轉當地時區。</li><li>讀不到的數字填 <code>null</code>，不要填 <code>0</code>。</li><li>未知欄位：接收方必須忽略，不可報錯（方便日後加欄位）。</li></ul>
+<h3>11.2 寫入：<code>POST /api/tmp/live/ingest</code>（Mac mini → 後台，寫入 token）</h3>
+<pre><code>{
+  "contract_version": "0.1",
+  "batch_id": "6f1c0c4e-…",
+  "collector_id": "mac-mini-01",
+  "snapshots": [
+    {
+      "snapshot_id": "sha256(room_id + captured_at 取整到採集間隔)",
+      "room_id": "douyin:123456",
+      "captured_at": "2026-12-05T03:10:00Z",
+      "is_live": true,
+      "title": "…",
+      "viewer_count": 1234,
+      "metrics": { "like_count": 5678 },
+      "raw": { "viewer_text": "1234 在線" },
+      "source": "script",
+      "collector_version": "0.1.0",
+      "screenshot_ref": null
+    }
+  ],
+  "heartbeat": {
+    "at": "2026-12-05T03:10:05Z",
+    "phase": "finished",
+    "ok_rooms": 9,
+    "failed_rooms": 1,
+    "last_error": "douyin:888 login-expired",
+    "outbox_backlog": 0
+  }
+}</code></pre>
+<ul><li>請求標頭另帶 <code>Idempotency-Key: &lt;batch_id&gt;</code>。</li><li>回應 <code>200 {&quot;accepted&quot;: n, &quot;duplicated&quot;: m}</code>。整批重送回 <code>409</code> 或 <code>200</code> 加上 <code>duplicated</code> 計數，<strong>客戶端兩種都當成功</strong>。</li><li><code>metrics</code> 放各平台特有的欄位（等 Q2 確認），通用欄位不放進去。</li></ul>
+<h3>11.3 心跳</h3>
+<p>心跳跟著每次 ingest 一起送（<code>heartbeat</code> 欄位）。如果某一輪沒有快照，也要送一個只有 <code>heartbeat</code>、<code>snapshots: []</code> 的請求。後台超過 10 分鐘沒收到心跳就告警（R20）。</p>
+<h3>11.4 查詢：<code>GET /api/tmp/live/summary</code>（MacBook → 後台，唯讀 token）</h3>
+<pre><code>{
+  "contract_version": "0.1",
+  "generated_at": "2026-12-05T03:12:00Z",
+  "collector": {
+    "collector_id": "mac-mini-01",
+    "last_heartbeat_at": "2026-12-05T03:10:05Z",
+    "phase": "finished",
+    "outbox_backlog": 0,
+    "last_error": null
+  },
+  "rooms": [
+    {
+      "room_id": "douyin:123456",
+      "display_name": "…",
+      "enabled": true,
+      "latest": { "captured_at": "2026-12-05T03:10:00Z", "is_live": true, "title": "…", "viewer_count": 1234, "metrics": {} }
+    }
+  ]
+}</code></pre>
+<ul><li>「開播、下播、跨門檻」這些事件<strong>由 MacBook 端自己比對前後兩次摘要產生</strong>，後台只提供最新狀態，以減少後台的工作量。</li><li>選用：<code>GET /api/tmp/live/rooms/{room_id}/snapshots?from=&amp;to=</code>，給對話裡「今天走勢如何」這類問題使用。</li></ul>
+<h3>11.5 mock 與範例資料</h3>
+<p>兩端在後台 API 完成前各自對 mock 開發：Mac mini 端 mock ingest（驗證冪等），MacBook 端 mock summary（驗證事件判斷）。範例 JSON 以本節為準；需要新的情境就新增範例，不要改既有欄位的意思。</p>
+<h2 id="s12">12. 分工與合作</h2>
+<h3>12.1 誰做什麼</h3>
+<div class="tw"><table class="stack"><thead><tr><th>範圍</th><th>負責</th><th>工作說明</th></tr></thead><tbody><tr><td>Mac mini：採集、上傳、心跳、截圖</td><td>採集端 Claude（Mac mini）</td><td>[<code>live-stream-tracking-macmini.md</code>](live-stream-tracking-macmini.md)</td></tr><tr><td>MacBook：查詢、事件判斷、大肥魚播報、對話查詢</td><td>播報端 Claude（MacBook）</td><td>[<code>live-stream-tracking-macbook.md</code>](live-stream-tracking-macbook.md)</td></tr><tr><td>mcn.withflows 後台 ingest／query API、過期告警</td><td><strong>待定</strong>（Q3：誰來開 API 和 token）</td><td>本文件 §5、§11</td></tr><tr><td>本文件（總覽與契約）</td><td>pollux 拍板，兩端 Claude 都可以提修改</td><td>—</td></tr></tbody></table></div>
+<h3>12.2 兩台機器怎麼同步</h3>
+<p>兩台 Mac 不直接連線，兩個 Claude 也看不到對方的對話。同步靠<strong>同一份文件</strong>加上 <strong>pollux 轉達</strong>：</p>
+<ol><li>建議把 <code>docs/</code> 這三份文件放進同一個 git repo（例如 mcn.withflows 的 repo 或一個新的私有 repo），兩台機器各自 pull。在那之前，由 pollux 手動複製。</li><li>每個 Claude 只改<strong>自己的分工文件</strong>，以及總覽 §11 的契約（必須照 12.3 的流程）。</li><li>每完成一個里程碑，就更新自己分工文件 §8「進度給對方看」，pollux 把這一段轉給另一台。</li></ol>
+<h3>12.3 改契約的流程</h3>
+<ol><li>提議方在總覽 §11 修改，<code>contract_version</code> 加 0.1，並在下面的變更紀錄寫一行。</li><li>請 pollux 把變更轉給另一台的 Claude 確認。</li><li>對方確認之前，兩端都繼續照舊版本跑。新增欄位屬於相容變更，接收方本來就會忽略未知欄位，可以先上線。</li></ol>
+<div class="tw"><table class="stack"><thead><tr><th>契約版本</th><th>日期</th><th>變更</th><th>提議方</th><th>對方確認</th></tr></thead><tbody><tr><td>0.1</td><td>2026-12-05</td><td>初版草案</td><td>總覽</td><td>—</td></tr></tbody></table></div>
+<h2 id="appA">附錄 A：Mac mini 採集端工作說明</h2>
+<p class="meta">版本：v0.1｜日期：2026-12-05｜給：Mac mini 上的 Claude（以下稱「採集端 Claude」）</p><p class="meta">總覽與唯一的介面契約：[<code>live-stream-tracking-design.md</code>](live-stream-tracking-design.md)（下稱「總覽」）</p><p class="meta">對方：MacBook 上的 Claude，工作說明在 [<code>live-stream-tracking-macbook.md</code>](live-stream-tracking-macbook.md)</p>
+<p>開工前先讀完總覽的 §0、§2、§5、§7，以及 §11「介面契約」、§12「分工與合作」。這份文件只寫採集端要做的事，<strong>不重複定義契約</strong>；兩份文件說法不同時，以總覽 §11 為準。</p>
+<h3>1. 你的角色</h3>
+<p>你負責「把直播間的開播數據可靠地送進 mcn.withflows 的臨時表」。成功的標準不是「讀得到」，而是：</p>
+<ol><li><strong>讀得準</strong>：數字可重現、可對帳，讀錯會被 schema 驗證擋下來。</li><li><strong>停了有人知道</strong>：每輪寫心跳，後台能判斷你是不是還活著。</li><li><strong>不惹事</strong>：不害帳號被封、不燒爆模型額度、不把秘密散在明文檔裡。</li></ol>
+<p>你<strong>不負責</strong>：MacBook 端的播報、大肥魚（dsh-pet）、DSH，也不改後台的線上表。</p>
+<h3>2. 機器與環境</h3>
+<div class="tw"><table class="stack"><thead><tr><th>項目</th><th>現況／要求</th></tr></thead><tbody><tr><td>機器</td><td>Mac mini，常開、接電、有線網路優先</td></tr><tr><td>OpenClaw</td><td>尚未安裝。最新為 v2026.12.x；用 stable channel，<strong>鎖版本、關自動更新</strong>（R21）</td></tr><tr><td>Node</td><td>需 26.1+（或 24.16+）。先 <code>node -v</code> 確認</td></tr><tr><td>瀏覽器</td><td>OpenClaw 專用 Chrome profile，跟 pollux 日常瀏覽分開</td></tr><tr><td>這台<strong>不裝</strong></td><td>DSH、dsh-pet</td></tr></tbody></table></div>
+<h3>3. 架構（採集端子圖）</h3>
+<figure class="dia"><pre class="mermaid">flowchart TD
+  LA["launchd LaunchAgent"] --&gt; GW["OpenClaw Gateway&lt;br/&gt;127.0.0.1:18789 + token"]
+  SCHED["排程&lt;br/&gt;（OpenClaw cron 或 launchd，見 M2）"] --&gt; COL["固定採集腳本"]
+  COL --&gt; BR["專用 Chrome profile"]
+  BR &lt;--&gt; PLAT[["直播平台"]]
+  COL -- schema 驗證失敗 --&gt; AG["OpenClaw agent&lt;br/&gt;例外診斷（限次）"]
+  COL --&gt; OB[("outbox&lt;br/&gt;SQLite")]
+  COL --&gt; SS[("截圖&lt;br/&gt;本機保留 7 天")]
+  OB --&gt; UP["上傳器&lt;br/&gt;重試 + 冪等"]
+  UP -- "POST ingest（總覽 §11.2）" --&gt; MCN[("mcn.withflows&lt;br/&gt;tmp_live_*")]
+  COL --&gt; HBW["心跳（總覽 §11.3）"] --&gt; MCN</pre></figure>
+<h3>4. 工作分解與驗收</h3>
+<p>依序做。每完成一個里程碑，更新本文件 §8「進度給對方看」。</p>
+<div class="tw"><table class="stack"><thead><tr><th>里程碑</th><th>內容</th><th>驗收標準</th></tr></thead><tbody><tr><td><strong>M0 機器打底</strong></td><td>關閉睡眠（<code>sudo pmset -a sleep 0 disksleep 0</code>，需 pollux 執行）、停電後自動開機、NTP 校時、FileVault；安裝 Node 與 OpenClaw，<code>openclaw gateway install</code> 裝成 LaunchAgent；<code>openclaw doctor</code> 通過</td><td>重開機後 Gateway 自動起來；<code>openclaw gateway status</code> 正常</td></tr><tr><td><strong>M1 單房間手動讀取</strong></td><td>用專用 profile 打開一個直播間，寫出讀「開播狀態、標題、在線人數」的 selector；selector 優先用 <code>data-*</code>、aria、文字錨點，不用自動生成的 class</td><td>連續 10 次讀取結果一致；能正確分辨開播和未開播</td></tr><tr><td><strong>M2 排程方式定案</strong></td><td>查 OpenClaw <code>/automation/cron-jobs</code>：排程能否<strong>不經模型</strong>直接跑腳本？能就用 OpenClaw；不能就用 launchd 排日常採集，OpenClaw 只做例外診斷與通知（R4）</td><td>在本文件 §7 寫下結論和依據</td></tr><tr><td><strong>M3 對 mock 接口跑通</strong></td><td>後台 API 還沒好之前，對總覽 §11.5 的 mock 跑：組快照、算 <code>snapshot_id</code>、寫 outbox、上傳、處理重複（409／duplicated）</td><td>斷網 10 分鐘再恢復，資料無遺漏、無重複；同一批重送兩次，後台筆數不變</td></tr><tr><td><strong>M4 驗證與例外</strong></td><td>schema 驗證（必填、數字範圍、和上一筆的變化幅度）；失敗時截圖、存 HTML 片段、叫 agent 診斷（同錯誤每小時最多一次，結果標 <code>source=agent</code>）；登入失效或遇驗證碼就停該房間並告警</td><td>故意改壞 selector，一小時內 agent 只被叫一次，且有告警</td></tr><tr><td><strong>M5 心跳與截圖策略</strong></td><td>每輪寫心跳（started／finished／skipped／blocked、<code>outbox_backlog</code>）；截圖只在狀態變化或失敗時拍，外加每 30 分鐘一張，壓縮成 WebP／JPEG、寬 1280、本機留 7 天</td><td>跑滿 24 小時：心跳無斷點，截圖目錄小於 1 GB</td></tr><tr><td><strong>M6 接真後台</strong></td><td>換成 mcn.withflows 真 ingest API 與專用寫入 token</td><td>MacBook 端能從 query API 看到你的資料（請 pollux 轉告對方確認）</td></tr></tbody></table></div>
+<h3>5. 你負責的風險</h3>
+<p>總覽 §7 的這些風險歸你處理：<strong>R1–R10、R11–R13 的客戶端那一半、R20 的心跳那一半、R21 的 Mac mini 部分</strong>。處理完一條，就在 §8 標註它的編號。</p>
+<h3>6. 紅線（不可以做）</h3>
+<ul><li><strong>不繞過驗證碼或風控</strong>，遇到就停下來、告警、等人處理。</li><li><strong>不幫任何帳號輸入密碼</strong>。需要登入時，請 pollux 用 OpenClaw 的「Take control」或手動登入。</li><li><strong>不用 pollux 個人或 MCN 營運主帳號採集</strong>，用專門建立的觀看帳號（Q5）。</li><li><strong>不寫後台線上表</strong>，ingest token 只能寫 <code>tmp_live</code> schema。</li><li><strong>秘密不寫進 repo 或文件</strong>：token、cookie、API key 只存在 Mac mini 本機（<code>~/.openclaw</code> 權限 700，設定檔 600）。</li><li><strong>不自己改總覽 §11 的契約</strong>，要改先走 §12 的流程。</li></ul>
+<h3>7. 決策紀錄（由你填寫）</h3>
+<div class="tw"><table class="stack"><thead><tr><th>日期</th><th>決策</th><th>依據</th></tr></thead><tbody><tr><td></td><td>M2 排程方式：</td><td></td></tr><tr><td></td><td>實際使用的版本組合（OpenClaw／Node／Chrome）：</td><td></td></tr></tbody></table></div>
+<h3>8. 進度給對方看（由你填寫）</h3>
+<div class="tw"><table class="stack"><thead><tr><th>日期</th><th>完成的里程碑</th><th>對方需要知道的事（契約影響、資料何時可查）</th></tr></thead><tbody><tr><td></td><td></td><td></td></tr></tbody></table></div>
+<h3>9. 需要 pollux 回答的問題</h3>
+<p>總覽 §9 的 <strong>Q1（平台與條款）、Q2（欄位）、Q4（房間數與頻率）、Q5（採集帳號）、Q7（告警出口）、Q9（截圖是否上傳）</strong>。M1 之前至少要有 Q1、Q2、Q5 的答案。</p>
+<h2 id="appB">附錄 B：MacBook 查詢與播報端工作說明</h2>
+<p class="meta">版本：v0.1｜日期：2026-12-05｜給：MacBook 上的 Claude（以下稱「播報端 Claude」）</p><p class="meta">總覽與唯一的介面契約：[<code>live-stream-tracking-design.md</code>](live-stream-tracking-design.md)（下稱「總覽」）</p><p class="meta">對方：Mac mini 上的 Claude，工作說明在 [<code>live-stream-tracking-macmini.md</code>](live-stream-tracking-macmini.md)</p>
+<p>開工前先讀完總覽的 §0、§4、§5、§7，以及 §11「介面契約」、§12「分工與合作」。這份文件只寫播報端要做的事，<strong>不重複定義契約</strong>；兩份文件說法不同時，以總覽 §11 為準。</p>
+<h3>1. 你的角色</h3>
+<p>你負責「pollux 坐在電腦前時，大肥魚能及時、安靜、正確地告訴他直播間發生了什麼」。成功的標準：</p>
+<ol><li><strong>只在有變化時說話</strong>：開播、下播、跨過門檻、採集停了。沒有變化就不出聲。</li><li><strong>每句都帶資料時間</strong>：絕不把過期的資料當成即時資料播出去。</li><li><strong>隨口問得到</strong>：在 DSH 對話裡問「現在誰在播」，能拿到正確答案。</li></ol>
+<p>你<strong>不負責</strong>：採集、瀏覽器、OpenClaw、後台寫入。這台<strong>不裝 OpenClaw</strong>。</p>
+<h3>2. 機器與環境（2026-12-05 的現況）</h3>
+<div class="tw"><table class="stack"><thead><tr><th>項目</th><th>現況</th></tr></thead><tbody><tr><td>DSH</td><td>官方 <code>@deepseek-ai/dsh@0.2.2-rc.5</code>，用 <code>dsh web</code> 啟動（本機服務 + 瀏覽器介面，目前在 3080 埠）。DeepSeek API key 已由 pollux 填好</td></tr><tr><td>大肥魚</td><td>dsh-pet 本機修改版，以 <code>file:/Users/fengzhou/Code/Demo/feiyuda/dsh-pet/dsh-pet</code> 裝進 <code>~/.dsh/profiles/web</code>。包含頭頂的半圈快捷按鈕（<code>radial.js</code>）</td></tr><tr><td>dsh-pet 原始碼</td><td><code>/Users/fengzhou/Code/Demo/feiyuda/dsh-pet</code>，分支 <code>pollux/local-mac</code>，<strong>有 20 個修改加 5 個新檔案尚未 commit</strong>（不是這個專案寫的）</td></tr><tr><td>改了 dsh-pet 之後</td><td><code>npm run build</code>，再重啟 <code>dsh web</code> 才會生效</td></tr></tbody></table></div>
+<p><strong>重要</strong>：不要動 dsh-pet 裡那批尚未 commit 的修改。播報功能<strong>寫成獨立的 DSH 外掛</strong>，透過 dsh-pet 對外開放的接口來驅動它（見 M1），不要直接改 dsh-pet 的原始碼。</p>
+<h3>3. 架構（播報端子圖）</h3>
+<figure class="dia"><pre class="mermaid">flowchart TD
+  Q[("mcn.withflows&lt;br/&gt;query API（總覽 §11.4）")]
+  subgraph DSH["dsh web（本機服務）"]
+    LT["新外掛 dsh-live-tracker&lt;br/&gt;（你要寫的）"]
+    PET["dsh-pet 外掛（大肥魚）"]
+    ST[("本機狀態檔&lt;br/&gt;上次看到的狀態、冷卻時間")]
+  end
+  LT -- "定時 GET（唯讀 token）" --&gt; Q
+  LT &lt;--&gt; ST
+  LT -- "petApi7340.balance.register&lt;br/&gt;（取數 + 氣泡）" --&gt; PET
+  LT -- "變化時：/lock → /broadcast（念出來）" --&gt; PET
+  U["pollux"] -- "DSH 對話：現在誰在播？" --&gt; DSH</pre></figure>
+<h3>4. 工作分解與驗收</h3>
+<div class="tw"><table class="stack"><thead><tr><th>里程碑</th><th>內容</th><th>驗收標準</th></tr></thead><tbody><tr><td><strong>M0 mock 查詢接口</strong></td><td>照總覽 §11.4 與 §11.5，寫一個本機 mock query server 和幾份範例資料：有人開播、有人下播、心跳過期</td><td>用 <code>curl</code> 能拿到三種情境的回應</td></tr><tr><td><strong>M1 外掛骨架</strong></td><td>新建一個 DSH 外掛（暫名 <code>dsh-live-tracker</code>，放在 <code>/Users/fengzhou/Code/Demo/feiyuda/</code> 底下的新資料夾），用 <code>ctx.get(&#x27;petApi7340&#x27;).balance.register({ id, fetch, shape: &#x27;custom&#x27; })</code> 註冊資料來源（參考 dsh-pet 的 <code>CORDIS.md</code> §balance.register 與 <code>tools/cordis-probe</code> 範例）</td><td><code>balance.list()</code> 列得出你的 id；右鍵「查看餘額」能看到直播摘要氣泡</td></tr><tr><td><strong>M2 只在有變化時說話</strong></td><td>拿這次的摘要和本機狀態檔比對，產生事件：開播、下播、跨門檻、心跳超過 10 分鐘；同一房間同一事件冷卻 30 分鐘；需要念出來的事件走 <code>/lock</code> → <code>/broadcast</code>（<code>speak: true</code>）→ 釋放鎖</td><td>用 mock 切換情境：每種事件只說一次；沒變化時完全不出聲</td></tr><tr><td><strong>M3 錯過摘要</strong></td><td><code>dsh web</code> 啟動時，總結「上次查詢之後發生了什麼」，說一次就好</td><td>關掉一小時再開，大肥魚說一句摘要，不會連發</td></tr><tr><td><strong>M4 對話裡能問</strong></td><td>讓 DSH 對話可以查直播狀態（先查 DSH 有什麼方式讓 agent 呼叫外部 API：工具、MCP 或指令），回答時附上資料時間</td><td>問「現在誰在播」，答案和 mock 一致，並寫出「XX:XX 的資料」</td></tr><tr><td><strong>M5 接真後台</strong></td><td>換成 mcn.withflows 真 query API 與唯讀 token</td><td>能看到 Mac mini 上傳的真實資料（請 pollux 轉告對方）</td></tr></tbody></table></div>
+<h3>5. 你負責的風險</h3>
+<p>總覽 §7 的這些風險歸你處理：<strong>R16–R19、R13 的顯示時區、R17 的接口安全、R21 的 MacBook 部分</strong>。</p>
+<p>特別注意 <strong>R19</strong>：餘額機制的六檔動畫是「用了百分之幾」的意思，套在直播數據上會語意錯亂。註冊時用 <code>shape: &#x27;custom&#x27;</code>，並確認不會觸發餘額的檔位動畫；如果還是會觸發，就把這隻寵物的餘額動畫關掉，或只用 <code>/broadcast</code>。</p>
+<h3>6. 紅線（不可以做）</h3>
+<ul><li><strong>不改 dsh-pet 尚未 commit 的修改</strong>，也不幫它 commit；需要 dsh-pet 新增能力時，先寫進 §8 告訴 pollux。</li><li>**不把 <code>/dsh-pet-7340</code> 轉發到外網**，也不加反向代理（R17）。</li><li><strong>只用唯讀 query token</strong>，token 存在本機設定檔（權限 600），不寫進 repo 或文件。</li><li><strong>大肥魚不是告警系統</strong>：採集停了的正式告警由後台負責（R20），你只做「在電腦前時」的提醒。</li><li><strong>不自己改總覽 §11 的契約</strong>，要改先走 §12 的流程。</li></ul>
+<h3>7. 決策紀錄（由你填寫）</h3>
+<div class="tw"><table class="stack"><thead><tr><th>日期</th><th>決策</th><th>依據</th></tr></thead><tbody><tr><td></td><td>M4 對話查詢的接法：</td><td></td></tr><tr><td></td><td>外掛名稱與存放位置：</td><td></td></tr></tbody></table></div>
+<h3>8. 進度給對方看（由你填寫）</h3>
+<div class="tw"><table class="stack"><thead><tr><th>日期</th><th>完成的里程碑</th><th>對方需要知道的事（契約影響、需要對方配合的地方）</th></tr></thead><tbody><tr><td></td><td></td><td></td></tr></tbody></table></div>
+<h3>9. 需要 pollux 回答的問題</h3>
+<p>總覽 §9 的 <strong>Q6（顯示時區）</strong>，以及：</p>
+<ul><li>哪些變化值得說？門檻怎麼定？（例如在線人數超過多少、漲跌幅多少）</li><li>哪些事件要念出來，哪些只冒泡就好？</li></ul>
+<footer><p>Markdown 原稿：<code>feiyuda/docs/live-stream-tracking-design.md</code>（總覽）、<code>live-stream-tracking-macmini.md</code>（附錄 A）、<code>live-stream-tracking-macbook.md</code>（附錄 B）</p></footer>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.min.js"></script>
+<script>
+{
+const R=[{"id": "R1", "t": "Mac mini 睡眠或斷電", "p": "P0", "a": "採集端（Mac mini）"}, {"id": "R2", "t": "斷網或 DNS 異常", "p": "P0", "a": "採集端（Mac mini）"}, {"id": "R3", "t": "瀏覽器崩潰或記憶體洩漏", "p": "P1", "a": "採集端（Mac mini）"}, {"id": "R4", "t": "agent 每輪讀頁：模型成本與結果不穩", "p": "P0", "a": "採集端（Mac mini）"}, {"id": "R5", "t": "頁面改版導致 DOM 讀取失效", "p": "P0", "a": "採集端（Mac mini）"}, {"id": "R6", "t": "登入過期", "p": "P0", "a": "採集端（Mac mini）"}, {"id": "R7", "t": "直播平台風控、反爬、帳號安全", "p": "P0", "a": "採集端（Mac mini）"}, {"id": "R8", "t": "截圖存量與隱私", "p": "P1", "a": "採集端（Mac mini）"}, {"id": "R9", "t": "排程重疊與時間漂移", "p": "P1", "a": "採集端（Mac mini）"}, {"id": "R10", "t": "OpenClaw 憑據與 API key 保存", "p": "P0", "a": "採集端（Mac mini）"}, {"id": "R11", "t": "上傳鑑權", "p": "P0", "a": "傳輸與後台（mcn.withflows）"}, {"id": "R12", "t": "重試、冪等、去重", "p": "P0", "a": "傳輸與後台（mcn.withflows）"}, {"id": "R13", "t": "時鐘與時區", "p": "P1", "a": "傳輸與後台（mcn.withflows）"}, {"id": "R14", "t": "臨時表與線上資料的隔離", "p": "P1", "a": "傳輸與後台（mcn.withflows）"}, {"id": "R15", "t": "之後的遷移路徑不清", "p": "P2", "a": "傳輸與後台（mcn.withflows）"}, {"id": "R16", "t": "MacBook 關機時的播報缺口", "p": "P1", "a": "查詢與播報端（MacBook）"}, {"id": "R17", "t": "dsh-pet HTTP 接口只聽 127.0.0.1 且無鑑權", "p": "P1", "a": "查詢與播報端（MacBook）"}, {"id": "R18", "t": "播報太吵或資料過期仍播報", "p": "P1", "a": "查詢與播報端（MacBook）"}, {"id": "R19", "t": "借用餘額機制的語意不合", "p": "P2", "a": "查詢與播報端（MacBook）"}, {"id": "R20", "t": "監控與告警缺位：誰發現採集停了", "p": "P0", "a": "全局"}, {"id": "R21", "t": "DSH 與 OpenClaw 版本快速迭代", "p": "P1", "a": "全局"}, {"id": "R22", "t": "一人維運", "p": "P2", "a": "全局"}];
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const areas=[...new Set(R.map(r=>r.a))];
+const short={'採集端（Mac mini）':'採集端','傳輸與後台（mcn.withflows）':'上傳與後台','查詢與播報端（MacBook）':'播報端','全局':'全局'};
+document.getElementById('cols').innerHTML=areas.map(a=>'<div class="col"><h4>'+esc(short[a]||a)+'</h4>'+R.filter(r=>r.a===a).map(r=>'<a class="chip '+r.p.toLowerCase()+'" href="#'+esc(r.id)+'"><b>'+esc(r.id)+'</b>'+esc(r.t.split('：')[0])+'</a>').join('')+'</div>').join('');
+const dark=()=>{const t=document.documentElement.dataset.theme;return t?t==='dark':matchMedia('(prefers-color-scheme: dark)').matches};
+if(window.mermaid){try{mermaid.initialize({startOnLoad:false,theme:dark()?'dark':'neutral',securityLevel:'strict',fontFamily:'Schibsted Grotesk, Noto Sans TC, sans-serif',flowchart:{htmlLabels:true}});mermaid.run({querySelector:'.mermaid'})}catch(e){}}
+}
+</script>
+</body></html>

@@ -6,7 +6,7 @@
  * @module dsh-pet/src/standalone/ai-provider/types
  */
 import { type createAiConfig, type StandaloneAiPublicSettings } from '../ai-config.ts';
-import { type AiFetch } from '../ai-transport.ts';
+import { type AiFetch, type AiTool } from '../ai-transport.ts';
 import { type StandaloneLogger } from '../context.ts';
 import { type BalanceResult } from '../../host/balance/index.ts';
 
@@ -65,6 +65,8 @@ export interface AiRuntime {
   saving: boolean;
   /** 在途请求的控制器；非空即表示忙碌。 */
   active: AbortController | undefined;
+  /** 当前可用的桌宠工具（每次生成时现取：登录态随时可能变化）。 */
+  tools(): readonly AiTool[];
 }
 
 /** 独立模式 AI 服务的对外形状。 */
@@ -107,4 +109,6 @@ export interface StandaloneAiService {
 export interface StandaloneAiDependencies {
   /** 替换 fetch 以隔离网络。 */
   fetch?: AiFetch;
+  /** 桌宠工具来源；不给则对话不带工具。 */
+  tools?: () => readonly AiTool[];
 }
