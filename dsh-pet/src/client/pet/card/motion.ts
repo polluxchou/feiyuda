@@ -18,6 +18,7 @@ import type { MovesConfig } from '../../../shared/types.ts';
 import type { PetCollisionSlot, GravityVector } from '../../../shared/physics.ts';
 import type { RuntimePet } from '../types.ts';
 import type * as ReactNS from 'react';
+import { formOf } from '../form.ts';
 
 /** 注入的 react 能力。 */
 export interface CardMotionRuntime {
@@ -171,6 +172,7 @@ export function createCardMotion(rt: CardMotionRuntime) {
       facing: () => card.facingRef.current,
       viewport: () => ({ width: window.innerWidth, height: window.innerHeight }),
       isFlying: () => flightRef.current?.isFlying() ?? false,
+      blocked: () => formOf(petId) !== null,
       play: (name) => {
         setOnce(true);
         setAnim(name);

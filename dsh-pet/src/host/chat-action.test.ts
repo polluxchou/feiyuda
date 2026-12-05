@@ -196,7 +196,8 @@ describe('phraseAction —— 变身口令必播', () => {
 
 describe('asksToRevert —— 变回女孩子', () => {
   test('「变为女孩子」及常见说法命中', () => {
-    for (const text of ['变为女孩子', '你变回女孩子吧', '變為女孩子', '快变成女生']) assert.equal(asksToRevert(text), true, text);
+    for (const text of ['变为女孩子', '你变回女孩子吧', '變為女孩子', '快变成女生'])
+      assert.equal(asksToRevert(text), true, text);
   });
   test('不相干的话不算，变身男孩的口令也不算', () => {
     for (const text of ['女孩子在吃螃蟹', '你吃个螃蟹变身男孩子吧', '变为一个吃螃蟹的男孩子']) {

@@ -37,6 +37,8 @@ export interface WalkDeps {
   viewport(): { width: number; height: number };
   /** 抛掷是否在飞：飞行中不发起新的走位。 */
   isFlying(): boolean;
+  /** 此刻不许走位（变身中：形态素材是原地动作）；缺省 = 不拦。 */
+  blocked?(): boolean;
   /** 换成走路动作并播一次。 */
   play(anim: string): void;
   /** 每帧回写包围盒：抛掷起点与宠物互撞都优先读它。 */
@@ -116,6 +118,7 @@ export function createWalk(deps: WalkDeps): Walk {
   const tryMove = (preferredName?: string): boolean | string => {
     // 占用中返回 true：调用方据此知道宠物没空，不必再挑原地动作。
     if (frame !== null || pending !== null || deps.isFlying()) return true;
+    if (deps.blocked?.() === true) return false;
     const metrics = deps.metrics();
     const action = planMoveAction({
       moves: deps.moves(),

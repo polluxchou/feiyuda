@@ -50,6 +50,7 @@ import { setClickSoundEnabled } from './click-sound.ts';
 import { setNameTooltipEnabled } from './tooltip-enabled.ts';
 import { setSurface, setVoiceConfig, setVoiceNotifyEnabled } from '../../shared/voice.ts';
 import { runStatePoll } from './state-poll.ts';
+import { applyFormLeaf } from './form.ts';
 import { setMenuItems } from '../menu-service.ts';
 import { setStateSnapshot } from '../state-service.ts';
 import { jumpToSession, notifyFromFrame } from '../notify.ts';
@@ -313,6 +314,11 @@ export function createPetMulti(
             setLockTick((t) => t + 1);
             return;
           }
+          case 'form': {
+            // 变身形态是状态：写进模块级仓库，动画链与走位各自现读（见 ./form）
+            applyFormLeaf(petId, leaf.data);
+            return;
+          }
           case 'sleep': {
             // 睡觉也是状态：卡片按三段名字播「开始→循环→起来」，醒来后回随机链。
             const hit = readSleep(leaf);
@@ -340,6 +346,8 @@ export function createPetMulti(
           for (const [petId, entry] of Object.entries(s.pets)) {
             const hit = entry?.sleep?.data == null ? null : readSleep(entry.sleep);
             if (hit) sleepRef.current[petId] = hit;
+            // 变身形态同样是状态：刷新页面后要按宿主记着的形态播
+            if (entry?.form?.data != null) applyFormLeaf(petId, entry.form.data);
           }
           setSleepTick((t) => t + 1);
           return;

@@ -14,6 +14,7 @@ import type { WorkStatusSnapshot } from '../../../shared/work-status.ts';
 import { createAssetLoader, type AssetLoader } from './asset-loader.ts';
 import { animationAssetUrl } from './assets.ts';
 import { thumbExt } from './media.ts';
+import { formOf, onFormChange } from '../form.ts';
 
 export type { EndedCue, FreezeCue };
 
@@ -158,11 +159,13 @@ export function createOwnAnimation(deps: OwnAnimationDeps): OwnAnimation {
     // 元素级解码失败只补一条回执，不改播放控制；换源时与 onended 一起清掉。
     el.onerror = cuePlaybackId === null ? null : () => reportOnce(cuePlaybackId, 'failed', REASON_DECODE);
     // fetch + blob 一次拿全文件，绕开 video 流式加载在 DSH WebServer 上偶发的 stalled。
+    // 变身中一律换成形态素材（next 仍是原名，播完判定与随机链照旧）
+    const form = formOf(cfg.id);
     const assetUrl = animationAssetUrl({
-      cueUrl: url,
+      cueUrl: form === null ? url : null,
       assetRoot: cfg.assetRoot ?? '',
       id: cfg.id,
-      anim: next,
+      anim: form ?? next,
       ext: thumbExt(),
     });
     loader.load(assetUrl, {
@@ -258,6 +261,15 @@ export function createOwnAnimation(deps: OwnAnimationDeps): OwnAnimation {
     return cue;
   };
 
+  // 形态变了：当前这段立刻按新形态换源重播，不必等它播完才看到变化
+  const offForm = onFormChange((petId) => {
+    if (!mounted || petId !== deps.cfg().id) return;
+    const current = deps.currentAnim();
+    if (current === '') return;
+    pending = null;
+    switchTo(current, !(frontVideo()?.loop ?? false), null);
+  });
+
   return {
     switchTo,
     handleEnded,
@@ -285,6 +297,7 @@ export function createOwnAnimation(deps: OwnAnimationDeps): OwnAnimation {
     frontVideo,
     playingPlayback: () => playing,
     dispose: () => {
+      offForm();
       mounted = false;
       loader.abortAll();
       if (blobUrl.a !== null) loader.release(blobUrl.a);
