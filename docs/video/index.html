@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>直播间情报助理 · 演示视频 Demo</title>
+<style>
+  :root { --ink:#14213D; --paper:#F6F4EE; --muted:#C9D3E0; --gold:#E8C547; }
+  * { box-sizing:border-box; }
+  body { margin:0; min-height:100vh; background:var(--ink); color:var(--paper);
+         font-family:'Noto Sans SC','PingFang SC','Microsoft YaHei',Arial,sans-serif;
+         display:flex; flex-direction:column; align-items:center; padding:32px 16px; }
+  h1 { font-size:28px; margin:0; text-align:center; }
+  .en { color:var(--gold); font-size:18px; margin:6px 0 24px; text-align:center; }
+  video { width:100%; max-width:1280px; aspect-ratio:16/9; background:#0E1730; border-radius:12px; }
+  .note { color:var(--muted); font-size:14px; margin-top:16px; max-width:1280px; text-align:center; line-height:1.6; }
+  a { color:var(--gold); }
+</style>
+</head>
+<body>
+<h1>直播间情报助理 · 演示视频</h1>
+<p class="en">Live Room Intel Assistant · Demo video</p>
+<!-- 视频文件放在同一个文件夹：docs/video/demo.mp4（H.264 编码的 MP4，单个文件小于 100 MB）。
+     第一个 source 给 GitHub Pages 用；第二个是 raw 地址，给 htmlpreview 预览用。 -->
+<video controls playsinline preload="metadata">
+  <source src="demo.mp4" type="video/mp4">
+  <source src="https://raw.githubusercontent.com/polluxchou/feiyuda/main/docs/video/demo.mp4" type="video/mp4">
+  你的浏览器不能播放这个视频。Your browser can’t play this video.
+</video>
+<p class="note">播不出来？可能还没上传 demo.mp4，或文件超过 100 MB。<br>
+Not playing? demo.mp4 may not be uploaded yet, or it’s over 100 MB.<br>
+<a href="../pitch/">← 项目介绍简报 Project deck</a></p>
+</body>
+</html>
