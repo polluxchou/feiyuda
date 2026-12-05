@@ -68,6 +68,16 @@ p { font-size: 26px; line-height: 1.45; margin: 0; color: var(--body); }
 .node.band p { color: var(--paper); }
 .node.band .en { color: var(--night-body); }
 .node.band .hl { color: var(--gold); font-weight: 700; }
+.panel { position: absolute; box-sizing: border-box; background: #ECE8DD; border: 2px solid #CFC8B6; border-radius: 28px; padding: 18px 24px; display: flex; flex-direction: column; justify-content: space-between; align-items: center; text-align: center; }
+.panel h3 { font-size: 30px; color: var(--ink); }
+.panel .st { text-align: center; }
+.node.b-l { background: #E3F2EF; border-color: #1D6F6B; text-align: center; }
+.node.b-l h3 { color: #145450; }
+.node.b-r { background: #ECEBFA; border-color: #5B57B5; text-align: center; }
+.node.b-r h3 { color: #3D3994; }
+.node.b-c { background: #F8E9E3; border-color: #B5432B; text-align: center; }
+.node.b-c h3 { color: #8A2F1C; }
+.node.c-note { background: #F6F4EE; border: 2px dashed #CFC8B6; text-align: center; display: flex; flex-direction: column; justify-content: center; }
 .edge { position: absolute; font-size: 24px; line-height: 34px; color: var(--body); text-align: center; margin: 0; }
 
 /* slide 3 collector */
@@ -144,28 +154,34 @@ x-connector{display:block}
 
 </section>
 <section id="arch" data-transition="fade">
-<h2>两台机器不直连，后台是唯一的接缝</h2>
-<p class="h2en">Two machines, never linked directly: the back office is the only seam</p>
-<!-- A 0,0,320,180  B 448,0,320,180  C 896,0,320,180  D 1344,0,320,490  H 0,290,768,200  F 896,290,320,200  G 0,580,1216,120  E 1344,580,320,120 -->
-<div class="arch-host">
-<div class="node ext" style="left:0px; top:0px; width:320px; height:180px"><h3>直播平台</h3><p class="en">Live platforms</p><p>自家与竞品直播间</p></div>
-<div class="node key" style="left:448px; top:0px; width:320px; height:180px"><h3>Mac mini 采集端</h3><p class="en">Collector</p><p>OpenClaw（开源）</p><p class="st st-todo">待补 To do</p></div>
-<div class="node key" style="left:896px; top:0px; width:320px; height:180px"><h3>后台 tmp_live</h3><p class="en">Back office, temp schema</p><p>与线上数据解耦</p><p class="st st-doing">进行中 In progress</p></div>
-<div class="node key" style="left:1344px; top:0px; width:320px; height:490px"><h3>MacBook 使用端</h3><p class="en">Assistant</p><p>DeepSeek Harness（开源）</p><p>dsh-pet（开源）修改版「大肥鱼」</p><p>查询 · 记忆 · 双语 · 截图 · 语音</p><p class="en">Q&amp;A, memory, bilingual, screenshots, voice</p><p class="st st-done">已完成 Done</p><p class="st st-doing">声纹进行中 Voiceprint in progress</p></div>
-<div class="node" style="left:0px; top:290px; width:768px; height:200px"><h3>设计原则 Principles</h3><p>Mac mini 只写、MacBook 只读；脚本做日常，agent 只管异常；先存本地再上传</p><p class="en">Write-only collector, read-only assistant; scripts by default, agent on errors; local outbox first</p></div>
-<div class="node" style="left:896px; top:290px; width:320px; height:200px"><h3>DeepSeek</h3><p class="en">Chat, memory, voice</p><p>对话、摘要记忆</p><p>海星女声 · 暗潮男声</p></div>
-<div class="node band" style="left:0px; top:580px; width:1216px; height:120px"><p><span class="hl">Claude Code 搭建整体框架</span>：设计文档、接口契约、多会话分工实现大肥鱼各项能力</p><p class="en">Built with Claude Code: design docs, API contract, parallel sessions for each feature</p></div>
-<div class="node ext" style="left:1344px; top:580px; width:320px; height:120px"><h3>经纪人</h3><p class="en">Talent managers</p></div>
-<x-connector x1="320" y1="90" x2="448" y2="90" style="color:#14213D; border-width:3px"></x-connector>
-<x-connector x1="768" y1="90" x2="896" y2="90" style="color:#14213D; border-width:3px"></x-connector>
-<x-connector x1="1216" y1="90" x2="1344" y2="90" style="color:#14213D; border-width:3px"></x-connector>
-<x-connector x1="1216" y1="390" x2="1344" y2="390" head="both" style="color:#1D6F6B; border-width:3px"></x-connector>
-<x-connector x1="1504" y1="490" x2="1504" y2="580" head="both" style="color:#1D6F6B; border-width:3px"></x-connector>
-<p class="edge" style="left:328px; top:12px; width:112px; height:68px">截图<br>scrape</p>
-<p class="edge" style="left:776px; top:12px; width:112px; height:68px">只写<br>write</p>
-<p class="edge" style="left:1224px; top:12px; width:112px; height:68px">只读<br>read</p>
-<p class="edge" style="left:1224px; top:314px; width:112px; height:68px">模型<br>API</p>
-<p class="edge" style="left:1520px; top:501px; width:136px; height:68px">对话<br>voice</p>
+<h2>技术架构与数据动线</h2>
+<p class="h2en">Architecture and data flow: two machines, one back office in between</p>
+<!-- PL 0,0,560,690  PR 1104,0,560,690
+     B1 60,100,440,130  B2 60,270,440,130  B3 60,440,440,130
+     C0 652,90,360,130  C 652,255,360,160  C2 652,450,360,130
+     R1 1164,100,440,130  R2 1164,270,440,130  R3 1164,440,440,130 -->
+<div class="arch-host" style="height:690px">
+<div class="panel" style="left:0px; top:0px; width:560px; height:690px"><div><h3>Mac mini 采集端</h3><p class="en">Mac mini: monitor</p></div><div><p class="small">OpenClaw：排程、浏览器、截图、诊断</p><p class="st st-todo">待补 To do</p></div></div>
+<div class="panel" style="left:1104px; top:0px; width:560px; height:690px"><div><h3>MacBook 使用端</h3><p class="en">MacBook: query &amp; report</p></div><div><p class="small">DeepSeek：对话 · 记忆 · 语音</p><p class="st st-done">已完成 Done</p></div></div>
+<div class="node b-l" style="left:60px; top:100px; width:440px; height:130px"><h3>1 OpenClaw 定时触发</h3><p>排程每 2–5 分钟唤起一轮</p><p class="en">OpenClaw cron trigger</p></div>
+<div class="node b-l" style="left:60px; top:270px; width:440px; height:130px"><h3>2 OpenClaw 驱动浏览器</h3><p>打开直播间、截图</p><p class="en">Opens rooms, screenshots</p></div>
+<div class="node b-l" style="left:60px; top:440px; width:440px; height:130px"><h3>3 读取并上传</h3><p>读 DOM 文字，去重上传</p><p class="en">OpenClaw agent on errors</p></div>
+<div class="node c-note" style="left:652px; top:90px; width:360px; height:130px"><h3>开源组件</h3><p class="en">OpenClaw · DSH · dsh-pet</p></div>
+<div class="node b-c" style="left:652px; top:255px; width:360px; height:160px"><h3>mcn.withflows 后台</h3><p>tmp_live 临时表</p><p class="en">Temp tables, isolated</p><p class="st st-doing">进行中 In progress</p></div>
+<div class="node c-note" style="left:652px; top:450px; width:360px; height:130px"><h3>Claude Code 搭建</h3><p class="en">Built with Claude Code</p></div>
+<div class="node b-r" style="left:1164px; top:100px; width:440px; height:130px"><h3>4 DSH 自然语言问答</h3><p>经纪人用一句话提问</p><p class="en">Natural-language Q&amp;A</p></div>
+<div class="node b-r" style="left:1164px; top:270px; width:440px; height:130px"><h3>5 dsh-pet 数据源</h3><p>查询后台接口</p><p class="en">Polls back-office API</p></div>
+<div class="node b-r" style="left:1164px; top:440px; width:440px; height:130px"><h3>6 大肥鱼 / 蛋仔播报</h3><p>气泡、语音、头顶截图</p><p class="en">Bubble and voice</p></div>
+<x-connector x1="280" y1="230" x2="280" y2="270" style="color:#5B6676; border-width:3px"></x-connector>
+<x-connector x1="280" y1="400" x2="280" y2="440" style="color:#5B6676; border-width:3px"></x-connector>
+<x-connector x1="500" y1="505" x2="606" y2="505" head="none" style="color:#5B6676; border-width:3px"></x-connector>
+<x-connector x1="606" y1="505" x2="606" y2="335" head="none" style="color:#5B6676; border-width:3px"></x-connector>
+<x-connector x1="606" y1="335" x2="652" y2="335" style="color:#5B6676; border-width:3px"></x-connector>
+<x-connector x1="1012" y1="335" x2="1164" y2="335" style="color:#5B6676; border-width:3px"></x-connector>
+<x-connector x1="1384" y1="230" x2="1384" y2="270" style="color:#5B6676; border-width:3px"></x-connector>
+<x-connector x1="1384" y1="400" x2="1384" y2="440" style="color:#5B6676; border-width:3px"></x-connector>
+<p class="edge" style="left:510px; top:429px; width:84px; height:68px">只写<br>write</p>
+<p class="edge" style="left:1020px; top:259px; width:136px; height:68px">只读<br>read</p>
 </div>
 
 </section>
@@ -281,7 +297,7 @@ document.querySelectorAll('x-connector').forEach(c=>{
     const x1=+c.getAttribute('x1'),y1=+c.getAttribute('y1'),x2=+c.getAttribute('x2'),y2=+c.getAttribute('y2');
     const r=c.getAttribute('route')||'straight';
     const pts=r==='hv'?[[x1,y1],[x2,y1],[x2,y2]]:r==='vh'?[[x1,y1],[x1,y2],[x2,y2]]:[[x1,y1],[x2,y2]];
-    arrow(svg,pts,color,w,hs,he); host.insertBefore(svg,host.firstChild); c.remove();
+    arrow(svg,pts,color,w,hs,he); host.appendChild(svg); c.remove();
   } else {
     const wd=parseFloat(c.style.width)||40,svg=document.createElementNS(NS,'svg');
     svg.setAttribute('width',wd);svg.setAttribute('height',24);svg.style.cssText='align-self:center;flex:none;overflow:visible';
