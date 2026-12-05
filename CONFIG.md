@@ -33,6 +33,8 @@ DSH 设置 → 「桌宠配置」：
 
 - 每只宠物：`id`（标识）／`size`（宽度 px）／`sizePercent`（可选，屏幕宽度百分比 1–100；写了就按窗口宽收口、`size` 作上限）／`balanceEnabled`（是否启用余额功能，必填布尔）／`display`（web/desktop/both/none，必填，见上）／`position`（corner 四角之一 + marginX/marginY 边距）
 - 余额刷新周期：`eventsRefreshSec.balance`（秒）——余额数据刷新与余额动画触发的间隔，启动时立即触发一次，之后按此周期循环（默认 1800）
+- 对话时延：`chatVoiceWaitMs`（毫秒，默认 1200）——对话回复写气泡前最多等语音合成多久；等到了字声同出，没等到就先出字、声音随后补上。edge 语音每句约 2.6–3.5s 固定开销，想字声同出又不拖慢，可把 `voiceName` 换成 `deepseek/stella`（约 1s）
+- 对话查询（`lookups` + `lookupInlineWaitMs` / `lookupBridgeRounds` / `lookupPushAfterMs`）：用户的话命中某个查询源的 `keywords`（或 `pattern` 正则）时，后台请求它的 `url`（`{{q}}` 换成用户原话，`headers` 可放只读 token）。当场 `lookupInlineWaitMs`（默认 800ms）内查到就直接回答；没查到就先自然接话并追问一个让答案更准的问题，最多 `lookupBridgeRounds`（默认 2）轮，之后改说「查到了主动告诉你」；结果到了而用户 `lookupPushAfterMs`（默认 6000ms）没再说话，桌宠会主动冒泡说出来。查询失败如实说没查到，不编数字；查询指令不写进对话记忆。后三项改了需重启 `dsh web`
 - 设置页的修改保存到用户层 `$DSH_HOME/dsh-pet/main-config.jsonc`（**完整宠物列表**，覆盖包内默认）；「同步」把包内 `config.jsonc` 原文整份写入该文件（等价于回落默认，但文件保留下来、可直接编辑）
 
 ## 方式三：手动编辑配置文件（高级，任意自由配置）

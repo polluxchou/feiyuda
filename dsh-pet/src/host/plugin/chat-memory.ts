@@ -26,6 +26,7 @@ import { createMemoryOrphans } from './memory-orphans.ts';
 import { configuredModel } from '../model-selection.ts';
 import { SLEEP_TALK_INSTRUCTION } from '../whisper.ts';
 import { pickVoiceSurface, type VoiceTarget } from '../surface.ts';
+import { createLookupTracker, lookupSourcesFromConfig, resultInstruction, type LookupJob } from '../lookup.ts';
 import type { HostSetup } from './setup.ts';
 import type { HostContext } from './context.ts';
 import {
@@ -99,13 +100,54 @@ export type ChatMemoryInput = {
   Pick<HostSetup, 'memeDirsFor'> &
   Pick<HostSetup, 'playback'> &
   Pick<HostSetup, 'state'> &
-  Pick<HostSetup, 'userRoot'>;
+  Pick<HostSetup, 'userRoot'> & {
+    /**
+     * 先把要念的这句合成进语音缓存（字与声同时出）：写气泡前等它，端上再取就命中缓存、立刻开播。
+     * 不给则照旧先出字。失败或超时都不挡气泡。
+     */
+    prewarmVoice?: (text: string) => Promise<void>;
+    /** 查询源请求用的 fetch（测试注入）；缺省用全局 fetch。 */
+    lookupFetch?: typeof fetch;
+  };
+
+/**
+ * 写气泡前等语音合成的默认上限（ms）：超过就先出字，声音由端上随后补上。
+ * 对话要求约 3 秒内有回应：模型约 0.5–1s，edge 语音单句固定开销实测 2.6–3.5s、DeepSeek 语音约 1s，
+ * 所以只等一小会——快的语音实现仍能字声同出，慢的不再把整句话拖住。可用 `chatVoiceWaitMs` 调。
+ */
+const PREWARM_VOICE_DEFAULT_MS = 1200;
+
+/** 读 main 里的一个非负数配置项；缺省 / 非法回 `fallback`。 */
+function mainNumber(cfg: Record<string, Record<string, unknown>>, key: string, fallback: number): number {
+  const v = Number(cfg.main?.[key]);
+  return cfg.main?.[key] !== undefined && Number.isFinite(v) && v >= 0 ? v : fallback;
+}
 
 /**
  * 创建对话与记忆。
  */
 export function createChatMemory(deps: ChatMemoryInput) {
-  const { ctx, configPaths, log, memeDirsFor, playback, state, userRoot } = deps;
+  const { ctx, configPaths, log, memeDirsFor, playback, state, userRoot, prewarmVoice, lookupFetch } = deps;
+
+  /** 要念的句子先合成进缓存再出气泡；失败 / 超时只是退回「先出字」。 */
+  const warmVoice = async (text: string): Promise<void> => {
+    if (!prewarmVoice || text === '') return;
+    const waitMs = mainNumber(readAllConfig(configPaths), 'chatVoiceWaitMs', PREWARM_VOICE_DEFAULT_MS);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        // 不等完也照样在后台合成完、进缓存：端上取的时候多半已经命中
+        prewarmVoice(text),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, waitMs);
+        }),
+      ]);
+    } catch {
+      /* 合成失败由语音服务记日志；气泡照出 */
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  };
   // 命令「当前桌宠」（/pet 选择、/chat 使用）：全局单值不分会话；进程内内存，重启回默认第一只
   let activePetId = '';
 
@@ -296,6 +338,7 @@ export function createChatMemory(deps: ChatMemoryInput) {
       // provider-missing 就会在边界被吞掉（API.md 描述的降级 reason 正是它）。
       return result;
     }
+    if (target) await warmVoice(result.text);
     state.writePet(petId, 'say', {
       text: result.text,
       ...(result.image ? { image: result.image } : {}),
@@ -452,6 +495,100 @@ export function createChatMemory(deps: ChatMemoryInput) {
     }
   };
 
+  /** 记忆实现：配置里的 id 决定用谁；未注册的 id 在解析时就回落内置，这里补一条日志说明。 */
+  const memoryProviderOf = (conf: Record<string, unknown>): ChatMemoryProvider => {
+    const memoryConf = conf.memory;
+    const configuredId = String(
+      memoryConf && typeof memoryConf === 'object' ? ((memoryConf as Record<string, unknown>).provider ?? '') : '',
+    ).trim();
+    const provider = resolveChatMemoryProvider(configuredId);
+    if (configuredId !== '' && configuredId !== provider.id) {
+      log.warn('[dsh-pet] 记忆 provider 未注册：' + configuredId + '，本轮用 ' + provider.id);
+    }
+    return provider;
+  };
+
+  /** 把一句回复演出来：动作、气泡、声音（对话回复与查询结果主动播报共用）。 */
+  const publishReply = async (
+    cfg: Record<string, Record<string, unknown>>,
+    pet: Record<string, unknown>,
+    petId: string,
+    generated: GeneratedTurn,
+  ): Promise<void> => {
+    // 回复写进 S（与碎碎念同一个叶子：前端本来就是同一条展示链路）。
+    // 该由哪一端念按这只宠物的 display 推：对话请求带的是 surface=any，本来就没有具体的一端可用。
+    // 对话回复归「手动播报」：用户发了消息才有的这一句，由 voiceEnabled 决定念不念。
+    const replyVoiceTo = cfg.main?.voiceEnabled === true ? voiceTargetFor(pet) : undefined;
+    // 动作、气泡、声音一起出：先等这句合成进缓存（失败 / 超时就照旧先出字）
+    if (replyVoiceTo && generated.text !== '') await warmVoice(generated.text);
+    // 动作先写：与 POST /anim 同一条写回链路（记录 + anim 叶子），渲染端据此播放并回报执。
+    if (generated.action !== undefined) {
+      const record = playback.create(petId, generated.action);
+      state.writePet(petId, 'anim', { name: generated.action, playbackId: record.playbackId });
+    }
+    // 只有动作没有正文（模型只写了标记）→ 不写 say，避免弹一个空气泡。
+    if (generated.text !== '') {
+      state.writePet(petId, 'say', {
+        text: generated.text,
+        ...(generated.image ? { image: generated.image } : {}),
+        // 带动作时显式关掉碎碎念动画：气泡照弹，但不把刚点播的动作顶掉
+        ...(generated.action !== undefined ? { anim: false } : {}),
+        ...(replyVoiceTo ? { voiceTo: replyVoiceTo } : {}),
+      });
+    }
+  };
+
+  /** 每轮现读查询源配置（main.lookups），改完配置不必重启。 */
+  const lookupSourcesOf = (cfg: Record<string, Record<string, unknown>>) =>
+    lookupSourcesFromConfig(cfg.main?.lookups, (m) => log.warn(m), lookupFetch);
+
+  /**
+   * 查询结果到了而用户没再开口：主动冒泡告诉他，并把这一轮记进对话记忆（下一轮模型知道自己说过什么）。
+   * 记忆里 user 那条是一句标注，不是用户原话。
+   */
+  const pushLookupResult = async (petId: string, job: LookupJob): Promise<void> => {
+    const env = await currentEnvironment();
+    const epochAtStart = deletedEpoch.get(petId) ?? 0;
+    const context = await withMemoryLock(() => readContext(petId, env));
+    if (context === null) return;
+    const { cfg, found, pool, actions, list, system } = context;
+    const generated = await generateReply(memoryProviderOf(found.conf), {
+      ctx,
+      system,
+      history: list,
+      userText:
+        `（刚才帮主人查的「${job.source.name}」有结果了，现在主动告诉主人，开头不用寒暄）` + resultInstruction(job),
+      pool,
+      actions,
+      preferred: configuredModel(found.conf, 'chatModel'),
+    });
+    if (!generated.ok) {
+      log.warn(`[dsh-pet] 查询结果播报生成失败 pet=${petId}：${generated.message ?? generated.reason}`);
+      return;
+    }
+    await writeTurn({
+      petId,
+      entryKey: found.entry,
+      text: `（查询「${job.source.name}」的结果到了）`,
+      reply: generated,
+      ts: Date.now(),
+      epochAtStart,
+    });
+    await publishReply(cfg, found.pet, petId, generated);
+    log.info(`[dsh-pet] 查询结果已主动播报 pet=${petId} source=${job.source.id}`);
+  };
+
+  /** 查询桥接：第一次对话时才建（建对话记忆时不读配置），参数读一次，改了需重启 dsh web。 */
+  let lookupInstance: ReturnType<typeof createLookupTracker> | undefined;
+  const lookupTracker = (cfg: Record<string, Record<string, unknown>>) =>
+    (lookupInstance ??= createLookupTracker({
+      inlineWaitMs: mainNumber(cfg, 'lookupInlineWaitMs', 800),
+      maxBridgeRounds: mainNumber(cfg, 'lookupBridgeRounds', 2),
+      pushAfterMs: mainNumber(cfg, 'lookupPushAfterMs', 6000),
+      onReady: pushLookupResult,
+      log: (level, message) => log[level](message),
+    }));
+
   /** 与某只宠物对话：读上下文 → 召回 → 生成 → 写回 → 通知；生成期间历史被删则丢弃本轮写回。 */
   const chatWithPet = async (
     petId: string,
@@ -468,15 +605,10 @@ export function createChatMemory(deps: ChatMemoryInput) {
     const context = await withMemoryLock(() => readContext(petId, env));
     if (context === null) return { ok: false, reason: 'unknown-pet', message: '没有这只桌宠：' + petId };
     const { cfg, found, pool, actions, list, system } = context;
-    // 记忆实现：配置里的 id 决定用谁；未注册的 id 在解析时就回落内置，这里补一条日志说明。
-    const memoryConf = found.conf.memory;
-    const configuredId = String(
-      memoryConf && typeof memoryConf === 'object' ? ((memoryConf as Record<string, unknown>).provider ?? '') : '',
-    ).trim();
-    const provider = resolveChatMemoryProvider(configuredId);
-    if (configuredId !== '' && configuredId !== provider.id) {
-      log.warn('[dsh-pet] 记忆 provider 未注册：' + configuredId + '，本轮用 ' + provider.id);
-    }
+    const provider = memoryProviderOf(found.conf);
+    // 查询桥接：命中查询源就在后台开查、只短暂等一下；还没回来就让模型先接话追问（见 ../lookup）
+    const plan = await lookupTracker(cfg).prepare(petId, text, lookupSourcesOf(cfg));
+    if (plan.state !== 'none') log.info(`[dsh-pet] 查询桥接 pet=${petId} source=${plan.sourceId} state=${plan.state}`);
     // 图片只记尺寸与字节数（不记 base64）：模型不支持读图时 dsh-llm 会把它投影成占位文本，靠这行日志定位
     if (image !== undefined) {
       log.info(
@@ -516,7 +648,8 @@ export function createChatMemory(deps: ChatMemoryInput) {
       ctx,
       system: body.system,
       history: body.history,
-      userText: body.userText,
+      // 查询指令附在最后（召回实现改写过 userText 也不丢），且只进这一次请求、不落记忆
+      userText: body.userText + plan.instruction,
       pool,
       actions,
       preferred: configuredModel(found.conf, 'chatModel'),
@@ -552,25 +685,7 @@ export function createChatMemory(deps: ChatMemoryInput) {
       // 用户在生成期间删了历史：本轮不落盘、不通知第三方，回复照常返回。
       log.info('[dsh-pet] 生成期间历史被删除，跳过写回与接收 pet=' + petId);
     }
-    // 动作先写：与 POST /anim 同一条写回链路（记录 + anim 叶子），渲染端据此播放并回报执。
-    if (generated.action !== undefined) {
-      const record = playback.create(petId, generated.action);
-      state.writePet(petId, 'anim', { name: generated.action, playbackId: record.playbackId });
-    }
-    // 回复写进 S（与碎碎念同一个叶子：前端本来就是同一条展示链路）。
-    // 该由哪一端念按这只宠物的 display 推：对话请求带的是 surface=any，本来就没有具体的一端可用。
-    // 对话回复归「手动播报」：用户发了消息才有的这一句，由 voiceEnabled 决定念不念。
-    const replyVoiceTo = cfg.main?.voiceEnabled === true ? voiceTargetFor(found.pet) : undefined;
-    // 只有动作没有正文（模型只写了标记）→ 不写 say，避免弹一个空气泡。
-    if (generated.text !== '') {
-      state.writePet(petId, 'say', {
-        text: generated.text,
-        ...(generated.image ? { image: generated.image } : {}),
-        // 带动作时显式关掉碎碎念动画：气泡照弹，但不把刚点播的动作顶掉
-        ...(generated.action !== undefined ? { anim: false } : {}),
-        ...(replyVoiceTo ? { voiceTo: replyVoiceTo } : {}),
-      });
-    }
+    await publishReply(cfg, found.pet, petId, generated);
     // 同一份文本随返回值带出（叶子照写，不是二选一）
     return { ok: true as const, text: generated.text, ...(generated.image ? { image: generated.image } : {}) };
   };

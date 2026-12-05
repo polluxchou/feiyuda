@@ -228,6 +228,15 @@ export function topFieldValid(key: string, value: unknown): boolean {
       // 音色必须是「provider/音色」形态；存在性交给语音服务解析时判——配置校验拿不到运行时注册表，
       // 把注册表状态塞进这里会让同一份配置在不同启动顺序下合法与否不一致。
       return typeof value === 'string' && VOICE_ID_PATTERN.test(value);
+    case 'chatVoiceWaitMs':
+    case 'lookupInlineWaitMs':
+    case 'lookupBridgeRounds':
+    case 'lookupPushAfterMs':
+      // 对话时延与查询桥接的调参：非负有限数（毫秒 / 轮数）
+      return typeof value === 'number' && Number.isFinite(value) && value >= 0;
+    case 'lookups':
+      // 查询源列表：只校验是数组，逐条形状由 ../lookup 解析时校验并跳过坏条目
+      return Array.isArray(value);
     case 'voiceVolume':
       // 播放音量系数：0–1 的有限数，与 Audio.volume 同量纲；越界即非法（不夹取，读取侧回落默认）
       return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1;
